@@ -5,6 +5,9 @@ itsdangerous==2.2.0
 python-multipart==0.0.20
 aws-cdk-lib==2.189.1
 constructs>=10.0.0,<11.0.0
+reportlab==4.2.5
+qrcode==8.0
+Pillow==11.0.0
 
 pydantic
 botocore

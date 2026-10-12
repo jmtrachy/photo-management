@@ -369,6 +369,17 @@ class PhotoManagementStack(Stack):
             self,
             "PhotoManagementApi",
             handler=fn,
+            # Needed so API Gateway correctly base64-decodes binary Lambda
+            # responses (e.g. the collection-cards PDF) instead of mangling
+            # them in transit. Every other download in this app goes through
+            # a presigned S3 URL instead of a direct binary response body, so
+            # this was never needed until now. "*/*" (not a narrower
+            # ["application/pdf"]) matches Mangum's own recommended setup —
+            # Mangum already flags each response as binary or not via
+            # isBase64Encoded, so this only changes behavior for responses
+            # Mangum itself marks as binary; existing JSON/HTML/JS responses
+            # are unaffected.
+            binary_media_types=["*/*"],
         )
 
         cf_cert = acm.Certificate.from_certificate_arn(self, "WildcardCert", cert_arn)
