@@ -7,6 +7,7 @@ aws-cdk-lib==2.189.1
 constructs>=10.0.0,<11.0.0
 qrcode==8.0
 Pillow==11.0.0
+Markdown==3.7
 
 pydantic
 botocore
