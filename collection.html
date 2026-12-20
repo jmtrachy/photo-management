@@ -111,12 +111,6 @@
       font-family: inherit;
     }
     .new-btn:hover { filter: brightness(1.1); }
-    .new-btn.secondary {
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--fg);
-    }
-    .new-btn.secondary:hover { background: var(--bg); filter: none; }
     .new-btn.danger {
       background: var(--card);
       border: 1px solid var(--border);
@@ -579,7 +573,7 @@
         <div class="add-mode">
           <button id="add-albums-btn" class="new-btn" type="button">Add albums</button>
         </div>
-        <div class="select-mode" id="select-mode-bar">
+        <div class="select-mode">
           <span class="select-count"><strong id="select-count">0</strong> selected</span>
           <span class="select-section-label" id="select-section-label">in Listed</span>
           <button id="set-cover-btn" class="new-btn" type="button" disabled>Set as cover</button>
