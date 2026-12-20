@@ -62,14 +62,6 @@
       overflow-y: auto;
     }
     .sidebar-section { display: flex; flex-direction: column; gap: 0.2rem; }
-    .sidebar-label {
-      padding: 0 0.85rem;
-      font-size: 0.7rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
-      margin-bottom: 0.2rem;
-    }
     .nav-link {
       display: block;
       padding: 0.5rem 0.85rem;
@@ -431,12 +423,12 @@
         <a class="nav-link" href="/collections">Collections</a>
       </nav>
       <div class="sidebar-section">
-        <div id="upload-mode-bar" class="upload-mode">
+        <div class="upload-mode">
           <button id="upload-btn" class="upload-btn" type="button">Upload photos</button>
           <span class="upload-hint">or drag photos anywhere on this page</span>
           <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
         </div>
-        <div id="select-mode-bar" class="select-mode">
+        <div class="select-mode">
           <span class="select-count"><strong id="select-count">0</strong> selected</span>
           <button id="add-to-album-btn" class="upload-btn" type="button" disabled>Add to album</button>
           <button id="cancel-select-btn" class="link-btn" type="button">Cancel</button>
@@ -500,7 +492,6 @@
     const albumModalError = document.getElementById("album-modal-error");
     const albumModalCancel = document.getElementById("album-modal-cancel");
 
-    let knownPhotoIds = new Set();
     let selectionMode = false;
     const selectedIds = new Set();
 
@@ -603,7 +594,6 @@
     }
 
     function renderPhotos(photos) {
-      knownPhotoIds = new Set(photos.map(p => p.photo_id));
       loading.hidden = true;
       groupsEl.innerHTML = "";
       if (!photos.length) {

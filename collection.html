@@ -111,12 +111,6 @@
       font-family: inherit;
     }
     .new-btn:hover { filter: brightness(1.1); }
-    .new-btn.secondary {
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--fg);
-    }
-    .new-btn.secondary:hover { background: var(--bg); filter: none; }
     .new-btn.danger {
       background: var(--card);
       border: 1px solid var(--border);
@@ -283,14 +277,6 @@
       color: var(--muted);
       font-variant-numeric: tabular-nums;
     }
-    .print-cards-link {
-      margin-left: auto;
-      color: var(--accent);
-      font-size: 0.82rem;
-      text-decoration: none;
-    }
-    .print-cards-link:hover { text-decoration: underline; }
-
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -579,7 +565,7 @@
         <div class="add-mode">
           <button id="add-albums-btn" class="new-btn" type="button">Add albums</button>
         </div>
-        <div class="select-mode" id="select-mode-bar">
+        <div class="select-mode">
           <span class="select-count"><strong id="select-count">0</strong> selected</span>
           <span class="select-section-label" id="select-section-label">in Listed</span>
           <button id="set-cover-btn" class="new-btn" type="button" disabled>Set as cover</button>
@@ -617,7 +603,6 @@
           <div class="section-header">
             <h3 class="section-title">Unlisted</h3>
             <span class="section-count" id="unlisted-count"></span>
-            <a id="print-cards-link" class="print-cards-link" href="#" target="_blank" rel="noopener" hidden>Print cards</a>
           </div>
           <div id="unlisted-grid" class="grid"></div>
           <div id="unlisted-empty" class="empty section-empty" hidden>No unlisted albums.</div>
@@ -698,8 +683,6 @@
     });
     const publicUrlLink = document.getElementById("public-url-link");
     const copyUrlBtn = document.getElementById("copy-url-btn");
-    const printCardsLink = document.getElementById("print-cards-link");
-    printCardsLink.href = `/api/collections/${encodeURIComponent(collectionId)}/cards.pdf`;
     const sectionsEl = document.getElementById("sections");
     const listedGrid = document.getElementById("listed-grid");
     const unlistedGrid = document.getElementById("unlisted-grid");
@@ -913,7 +896,6 @@
         }
         const listed = data.listed_albums || [];
         const unlisted = data.unlisted_albums || [];
-        printCardsLink.hidden = unlisted.length === 0;
         memberAlbumIds = new Set(
           [...listed, ...unlisted].map(a => a.album_id)
         );

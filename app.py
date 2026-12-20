@@ -21,7 +21,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from mangum import Mangum
 from pydantic import BaseModel
-import card_pdf
 from database import album_stats as album_stats_db
 from database import albums as albums_db
 from database import collection_albums as collection_albums_db
@@ -1174,72 +1173,6 @@ async def get_collection(
         "listed_albums": listed_albums,
         "unlisted_albums": unlisted_albums,
     }
-
-
-@app.get("/api/collections/{collection_id}/cards.pdf")
-async def get_collection_cards_pdf(
-    collection_id: str, _email: str = Depends(require_admin)
-):
-    """
-    A printable, cut-to-business-card-size PDF: one card per hidden (unlisted)
-    album in this collection, front carrying that album's own share link,
-    back carrying the collection's share link. Minting share links for any
-    unlisted album that doesn't already have one — unlike just viewing the
-    collection page, requesting this PDF is a deliberate decision to hand
-    those links out.
-    """
-    collection = await collections_db.get_collection(collection_id)
-    if not collection:
-        raise HTTPException(status_code=404, detail="Collection not found")
-
-    collection_share_id = await _ensure_collection_share_id(collection)
-
-    memberships = await _collection_album_memberships(collection_id)
-    unlisted_memberships = [
-        m for m in memberships if m.get("visibility", "listed") == "unlisted"
-    ]
-    if not unlisted_memberships:
-        raise HTTPException(
-            status_code=400, detail="This collection has no hidden albums"
-        )
-
-    album_ids = [m["sk"].split("#", 1)[1] for m in unlisted_memberships]
-    album_by_id = await albums_db.batch_get_albums(album_ids)
-
-    albums = []
-    for m in unlisted_memberships:
-        album_id = m["sk"].split("#", 1)[1]
-        album = album_by_id.get(album_id)
-        if not album:
-            continue
-        share_id = await _ensure_card_share_id(collection_id, m)
-        albums.append(
-            {"title": album.get("title", ""), "url": share_public_url(share_id)}
-        )
-
-    if not albums:
-        raise HTTPException(
-            status_code=400, detail="This collection has no hidden albums"
-        )
-
-    pdf_bytes = card_pdf.build_collection_cards_pdf(
-        collection.get("title", ""), collection_public_url(collection_share_id), albums
-    )
-    logger.info(
-        json.dumps(
-            {
-                "event": "collection_cards_pdf_generated",
-                "collection_id": collection_id,
-                "album_count": len(albums),
-            }
-        )
-    )
-    filename = f"{_sanitize_zip_filename(collection.get('title', '') or 'collection')}-cards.pdf"
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{filename}"'},
-    )
 
 
 @app.put("/api/collections/{collection_id}/title")

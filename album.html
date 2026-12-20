@@ -628,13 +628,6 @@
     }
     .share-copy:hover { color: var(--accent); background: var(--bg); }
     .share-copy svg { width: 14px; height: 14px; }
-    .share-empty {
-      font-size: 0.85rem;
-      color: var(--muted);
-      font-style: italic;
-      padding: 0 0.1rem;
-    }
-
     main {
       flex: 1 1 auto;
       padding: 1.5rem 2rem;
@@ -868,7 +861,7 @@
   <div id="delete-modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
     <div class="modal">
       <h2 id="delete-modal-title">Fully delete</h2>
-      <p id="delete-modal-body" class="modal-body">This is unrecoverable and will destroy the image, are you sure you wish to proceed</p>
+      <p class="modal-body">This is unrecoverable and will destroy the image, are you sure you wish to proceed</p>
       <div id="delete-modal-error" class="modal-error"></div>
       <div class="modal-actions">
         <button type="button" class="cancel" id="delete-no-btn">Cancel</button>
@@ -951,12 +944,12 @@
         <a class="nav-link" href="/collections">Collections</a>
       </nav>
       <div class="sidebar-section">
-        <div id="upload-mode-bar" class="upload-mode">
+        <div class="upload-mode">
           <button id="upload-btn" class="upload-btn" type="button">Upload photos</button>
           <span class="upload-hint">or drag photos anywhere on this page</span>
           <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
         </div>
-        <div id="select-mode-bar" class="select-mode">
+        <div class="select-mode">
           <span class="select-count"><strong id="select-count">0</strong> selected</span>
           <button id="set-cover-btn" class="upload-btn" type="button" disabled>Set as cover</button>
           <button id="add-to-album-btn" class="upload-btn" type="button" disabled>Add to album</button>

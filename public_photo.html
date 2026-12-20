@@ -210,7 +210,6 @@
       const photo = photos[idx];
 
       photoEl.classList.add("swapping");
-      // Use a microtask so the class lands before src change
       requestAnimationFrame(() => {
         photoEl.src = photo.medium_url;
         // Once the new image is decoded, fade in
