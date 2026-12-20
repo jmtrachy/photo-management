@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 import boto3
+import markdown
 from botocore.exceptions import ClientError
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -173,6 +174,15 @@ _PUBLIC_COLLECTION_HTML = _HERE.joinpath("public_collection.html").read_text()
 _PUBLIC_PHOTO_HTML = _HERE.joinpath("public_photo.html").read_text()
 _LOGIN_HTML = _HERE.joinpath("login.html").read_text()
 _LOGIN_SENT_HTML = _HERE.joinpath("login_sent.html").read_text()
+# Content lives in approach.md; approach.html is only the page shell and styling.
+_APPROACH_HTML = _HERE.joinpath("approach.html").read_text().replace(
+    "<!-- CONTENT -->",
+    markdown.markdown(
+        _HERE.joinpath("approach.md").read_text(encoding="utf-8"),
+        extensions=["extra", "sane_lists"],
+        output_format="html",
+    ),
+)
 _UPLOADS_JS = _HERE.joinpath("uploads.js").read_text()
 
 
@@ -2157,6 +2167,11 @@ async def download_photo(photo_id: str, _email: str = Depends(require_admin)):
         ExpiresIn=IMAGE_GET_TTL_SECONDS,
     )
     return RedirectResponse(url=presigned, status_code=302)
+
+
+@app.get("/approach", response_class=HTMLResponse)
+async def approach_page():
+    return HTMLResponse(_APPROACH_HTML)
 
 
 @app.get("/login", response_class=HTMLResponse)
