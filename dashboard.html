@@ -271,6 +271,15 @@
           window.location.href = "/login";
           return;
         }
+        if (resp.status === 503) {
+          let detail = "Top albums are still being indexed. Try again in a few minutes.";
+          try {
+            const body = await resp.json();
+            if (body.detail) detail = body.detail;
+          } catch (_e) {}
+          topLoading.textContent = detail;
+          return;
+        }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         const albums = data.albums || [];

@@ -363,7 +363,16 @@ async def dashboard_top_albums(_email: str = Depends(require_admin)):
     album (see albums_db.list_most_viewed_albums). Never-viewed albums are
     left out.
     """
-    items = await albums_db.list_most_viewed_albums(DASHBOARD_TOP_ALBUMS_LIMIT)
+    try:
+        items = await albums_db.list_most_viewed_albums(DASHBOARD_TOP_ALBUMS_LIMIT)
+    except albums_db.IndexNotReady:
+        # Right after the ByViewCount GSI is added, DynamoDB rejects queries
+        # until its backfill finishes. Tell the page to say so, not 500.
+        logger.info(json.dumps({"event": "dashboard_top_albums_index_backfilling"}))
+        raise HTTPException(
+            status_code=503,
+            detail="Top albums are still being indexed. Try again in a few minutes.",
+        )
     albums = []
     for item in items:
         cover_photo_id = item.get("cover_photo_id")

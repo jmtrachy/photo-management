@@ -2,6 +2,7 @@ import os
 
 from . import dynamodb
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE"])
 
@@ -11,6 +12,18 @@ _BATCH_GET_CHUNK = 100
 # will read while collecting albums tied at the cutoff view count.
 _MOST_VIEWED_PAGE_SIZE = 25
 _MOST_VIEWED_MAX_SCAN = 1000
+
+
+class IndexNotReady(Exception):
+    """A GSI exists but DynamoDB is still backfilling it, so it can't be queried yet."""
+
+
+def _is_index_backfilling(e: ClientError) -> bool:
+    err = e.response.get("Error", {})
+    return (
+        err.get("Code") == "ValidationException"
+        and "backfilling" in err.get("Message", "").lower()
+    )
 
 # NOTE: these functions are declared ``async`` so callers can ``await`` them and
 # the app is ready for a future long-running server, but the boto3 calls inside
@@ -80,7 +93,12 @@ async def list_most_viewed_albums(
     }
     done = False
     while not done:
-        resp = albums_table.query(**query_kwargs)
+        try:
+            resp = albums_table.query(**query_kwargs)
+        except ClientError as e:
+            if _is_index_backfilling(e):
+                raise IndexNotReady("ByViewCount") from e
+            raise
         for item in resp.get("Items", []):
             view_count = int(item.get("view_count", 0))
             if cutoff is not None and view_count < cutoff:

@@ -78,6 +78,19 @@ async def test_top_albums_empty():
     assert result == {"albums": []}
 
 
+async def test_top_albums_returns_503_while_index_backfills():
+    with patch.object(
+        app.albums_db,
+        "list_most_viewed_albums",
+        AsyncMock(side_effect=app.albums_db.IndexNotReady("ByViewCount")),
+    ):
+        with pytest.raises(app.HTTPException) as exc_info:
+            await app.dashboard_top_albums(_email="admin@example.com")
+
+    assert exc_info.value.status_code == 503
+    assert "indexed" in exc_info.value.detail
+
+
 async def test_dashboard_page_serves_dashboard_html():
     html = await app.dashboard_page(_email="admin@example.com")
 
