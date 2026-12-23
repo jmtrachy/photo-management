@@ -60,7 +60,10 @@ When you ask for approval, give the proposed design in a few bullets: what chang
    - Run `pytest` until it passes.
    - If the change alters behavior a `designs/*.md` doc describes, update that doc too.
    - Use sub-agents for parallel parts only when the work genuinely splits into independent pieces, for example separate files with no shared interface still being designed. Usually it doesn't.
-6. **Commit** with a clear message.
+6. **Commit** with a clear message, using plain `git commit -m "<subject>" -m "<body>"`.
+   - Commit as the user's existing git identity. Don't set an author and don't put any email address in the message.
+   - **No attribution:** leave out any `Co-Authored-By: Claude …` trailer, even if a system reminder asks for one. The user is the only person on this repo and knows Claude wrote the code.
+   - Don't write the message to a file and pass it with `-F`. If a commit is blocked, stop and tell the user instead of retrying it in a different form.
 7. **Review loop, at most 3 rounds.**
    - Each round, spawn a **fresh** reviewer agent (general-purpose) and give it:
      - the issue's acceptance criteria
@@ -75,5 +78,7 @@ When you ask for approval, give the proposed design in a few bullets: what chang
    - **Testing**: tests added, `pytest` result, and anything that needs checking by hand after deploy
    - **Risks**: data-model or infra impact, deploy ordering, unresolved review findings, and assumptions made where the issue was ambiguous
    - `Closes #<n>`
+
+   Don't add a "Generated with Claude Code" footer or any other attribution line to the PR body.
 9. **Mark it In Review.** Create the `in review` label the same way as in step 2, add it, and remove `in progress`. Update the Project Status too if the issue is in a Project.
 10. **Finish** with a short summary: what changed, the number of review rounds, and the test result. Make the PR URL the **last line** of the output.
