@@ -891,12 +891,15 @@ async def reset_album_counts(album_id: str, _email: str = Depends(require_admin)
     for pid in photo_ids:
         await photos_db.reset_photo_counts(pid)
 
+    events_deleted = await album_stats_db.delete_album_events(album_id)
+
     logger.info(
         json.dumps(
             {
                 "event": "album_counts_reset",
                 "album_id": album_id,
                 "photo_count": len(photo_ids),
+                "events_deleted": events_deleted,
             }
         )
     )

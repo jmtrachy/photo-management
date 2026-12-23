@@ -112,3 +112,34 @@ async def get_history(
         if not last_key:
             break
     return rows
+
+
+async def delete_album_events(album_id: str) -> int:
+    """
+    Delete every view/download event recorded for an album, found via the
+    ByAlbum index and deleted by base-table key (pk, sk). Follows pagination
+    to completion. ``batch_writer`` handles the 25-item batching and retries
+    unprocessed items.
+
+    :param album_id: The album whose events should be deleted
+    :return: The number of events deleted
+    """
+    deleted = 0
+    last_key = None
+    with album_stats_table.batch_writer() as batch:
+        while True:
+            kw: dict = {
+                "IndexName": "ByAlbum",
+                "KeyConditionExpression": Key("album_id").eq(album_id),
+                "ProjectionExpression": "pk, sk",
+            }
+            if last_key:
+                kw["ExclusiveStartKey"] = last_key
+            resp = album_stats_table.query(**kw)
+            for item in resp.get("Items", []):
+                batch.delete_item(Key={"pk": item["pk"], "sk": item["sk"]})
+                deleted += 1
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+    return deleted
