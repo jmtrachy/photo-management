@@ -4,3 +4,4 @@ venv/
 __pycache__/
 cdk.out/
 .cdk.staging/
+.claude/settings.local.json
