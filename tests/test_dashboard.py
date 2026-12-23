@@ -126,6 +126,11 @@ async def test_dashboard_dropdown_starts_on_past_week():
     assert '<option value="all">All time</option>' in app._DASHBOARD_HTML
 
 
+async def test_dashboard_grid_can_be_hidden_when_switching_periods():
+    # .top-grid sets display: grid, which beats the browser's [hidden] rule.
+    assert ".top-grid[hidden] { display: none; }" in app._DASHBOARD_HTML
+
+
 async def test_dashboard_page_serves_dashboard_html():
     html = await app.dashboard_page(_email="admin@example.com")
 
