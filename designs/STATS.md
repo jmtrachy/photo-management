@@ -1,65 +1,166 @@
-# Stats / view analytics
+# Stats: what the site tracks today
 
-Right now view/download activity only exists as two things: a single atomic running total per album/photo
-(`view_count`/`download_count`, `database/albums.py:133-148`, `database/photos.py:75-95`) and whatever's in
-CloudWatch, which isn't queryable for trends. I'd like to answer three things:
+The site tracks views and downloads at two levels: **albums** and **photos**. Albums get both a running
+total and a timestamped event log, which drives the views chart. Photos get only a running total.
 
-1. What changed across all albums since yesterday — ideally an emailed morning report.
-2. Which albums were hottest over the last 30 days.
-3. The same questions for individual photos eventually, treated separately because the entity count is much
-   larger (73 albums today after one soccer season; photo count will always be a multiple of that).
+All counting happens on the **public** (share-link) side. Admin activity in the console (opening an album,
+downloading an original from `/api/photos/{id}/download`) is never counted.
 
-## Data model: daily counters, keyed date-first
+---
 
-Add a second increment at the same call sites as the existing `increment_view_count`/`increment_download_count`
-functions, into a new table/GSI storing one item per (entity, date) with a view/download count, incremented
-via `ADD ... :one` just like the existing counters.
+## Albums: the big picture
 
-The key design choice is **which field leads the key** — this was the point raised and resolved in
-conversation before writing this doc:
+Each album shows two numbers in the admin console: **views** and **downloads**.
 
-- An entity-first key (`pk=ALBUM#{id}, sk=DATE#{date}`) is right for **charting one album's history over
-  time** — a single-partition query, O(1) regardless of total album count. Good for a per-album detail-page
-  graph.
-- But use it for the two cross-album reports above and every query becomes "fetch this album's bucket" ×
-  every album — O(albums), which is exactly the wrong axis to scale on given multi-tenancy is on the roadmap
-  (album count only grows, forever, across every tenant).
+- **A view** is one load of the public album page (`/a/{share_id}`). Every page load counts: there's no
+  per-visitor dedup, so a refresh counts again, and so does you opening your own share link.
+- **A download** is one successful "Download all" of the album zip. Clicks that only start or wait on a zip
+  build don't count. The count goes up once, when the zip is ready and the visitor gets the download link.
 
-Fix: also key **date-first** — `pk=DATE#{date}, sk=ALBUM#{album_id}` — either as the base table or as a GSI
-on top of the entity-first base table (DynamoDB maintains a GSI automatically from the same write; no
-dual-write app logic needed). This changes the two report queries from O(albums) to O(days-in-window):
+Where the numbers show up:
 
-- **Report #1 (delta since yesterday, all albums)**: one `Query` on `pk=DATE#{yesterday}` returns every
-  album's row for that day in a single call. Cost doesn't grow with album count.
-- **Report #2 (hottest in last 30 days)**: 30 queries, one per day in the window, each returning that day's
-  active albums; sum and sort in the report Lambda. Cost is bounded by the window length (30), not by album
-  or tenant count — the number that actually needs to stay flat as things scale.
+- **Albums list** (`albums.html`) and **collection detail** (`collection.html`): views and downloads on each
+  album card, with a "most viewed" sort.
+- **Album detail** (`album.html`): view and download totals in the header. The view count is a link that
+  opens a **views chart** with three windows:
+  - **24h**: 24 hourly bars
+  - **7d**: 28 six-hour bars
+  - **30d**: 30 daily bars
+  All three are rolling windows that end "now", not calendar days. The chart shows views only; downloads
+  aren't charted.
+- **All Photos** (`index.html`, the admin home at `/`): album view counts in the "Add to album" picker.
 
-Items only get written on days an entity actually had a view/download, so the date-first partitions stay
-proportional to real activity, not to catalog size.
+**Reset counts** (album detail) sets the album's view/download totals back to zero, along with the totals
+of every photo in the album. It does **not** clear the chart history (see below).
 
-## Photos (#3)
+## Albums: how it works
 
-Applying the exact same date-first design (`pk=DATE#{date}, sk=PHOTO#{photo_id}`) holds up for photos too,
-despite the much larger entity count — the 30-day report still costs 30 queries, each bounded by how many
-distinct photos were actually viewed that day, not by total photos in the library. So this doesn't need to
-wait on [[POSTGRES.md]] the way I originally thought when we discussed it: DynamoDB was ruled out too quickly
-before working through the date-first fix. Where a relational store would still genuinely win is *ad hoc*
-questions this design doesn't pre-plan for — "compare this September to last," "top photo per album," any
-slicing not baked into the GSI shape — DynamoDB requires the access pattern decided up front; SQL doesn't.
-None of the three reports above need that flexibility yet.
+Each album event is written to two places, one after the other in the same request handler:
 
-## Multi-tenancy note
+### 1. Running totals on the album item
 
-If/when tenancy lands, scoping the date-first partition key per-tenant (e.g. `pk=TENANT#{tid}#DATE#{date}`)
-keeps each tenant's report query at O(days) rather than O(that tenant's album count) — consistent with the
-GSI-redesign approach already scoped in [[MULTITENANT.md]].
+`view_count` and `download_count` attributes on the album's row in the albums table, bumped atomically with
+`UpdateItem ADD … :one` (`database/albums.py`: `increment_view_count`, `increment_download_count`). This
+is what every list and header reads, so showing a total never needs aggregation. `reset_counts` `SET`s
+both back to 0.
 
-## Open pieces, not yet designed
+### 2. Event log in the album stats table
 
-- The nightly report job itself: an EventBridge-scheduled Lambda, reusing the SES identity already wired up
-  for magic-link login to send the email.
-- Exact table vs. GSI choice (new dedicated table vs. GSI on an existing one) and item shape/attribute names.
-- Whether photo-level daily counters get built now alongside albums, or deferred until there's an actual
-  screen/report that wants them (album-level solves all three current use cases except the photo half of
-  #3).
+One item per event, stored in `AlbumStatsTableV2` (`database/album_stats.py`, env `ALBUM_STATS_TABLE`):
+
+| Attribute    | Example                                        | Notes                                                    |
+|--------------|------------------------------------------------|----------------------------------------------------------|
+| `pk`         | `DATE#2026-12-23`                              | UTC day of the event                                     |
+| `sk`         | `TS#1766491200#a1b2c3d4e5f6a7b8#view#9f3e21ab` | epoch, album, event type, 4 random bytes                 |
+| `album_id`   | `a1b2c3d4e5f6a7b8`                             | GSI partition key                                        |
+| `event_type` | `view` / `download`                            |                                                          |
+| `ts`         | `1766491200`                                   | epoch seconds (number), GSI sort key                     |
+
+Design points:
+
+- **Raw events, not pre-aggregated counters.** Bucketing happens when the data is read, so any window
+  (hourly, 6-hourly, daily, in any timezone) can be sliced from the same data without deciding up front.
+- **Date-first primary key.** `pk=DATE#…` means "everything that happened across every album on day X" is a
+  single `Query`, however many albums exist. `get_stats_for_date` implements this. Nothing in the app calls
+  it yet (only tests do). It's there for a future cross-album "what changed yesterday" or "hottest albums"
+  report.
+- **`ByAlbum` GSI** (`album_id` + numeric `ts`) gives the inverse lookup: one album's events in time order,
+  with an optional `between(start_ts, end_ts)` range. `get_history` uses this.
+- **The random suffix on `sk` matters.** Without it, two events for the same album and type in the same
+  second would have identical keys, and the second `put_item` would silently overwrite the first.
+- **Why "V2".** The table's logical ID was bumped so CloudFormation would replace the table outright instead
+  of swapping a GSI in place. The old design stored per-(date, album) counter rows, and those were
+  low-volume enough to throw away rather than migrate.
+
+### Chart request flow
+
+`GET /api/albums/{album_id}/stats?window=24h|7d|30d` (admin only, `app.py`: `get_album_stats`):
+
+1. Look up `(num_buckets, bucket_seconds)` for the window: `24h → (24, 3600)`, `7d → (28, 21600)`,
+   `30d → (30, 86400)`.
+2. `end = now`, `start = end - num_buckets * bucket_seconds`.
+3. `album_stats.get_history(album_id, start_ts=start, end_ts=end)`, following pagination to the end.
+4. `_bucket_views` drops non-`view` events and counts each remaining event into bucket
+   `(ts - start) // bucket_seconds`.
+5. Return `[{start, views}, …]` with epoch-second bucket starts. The browser formats the labels in its own
+   timezone.
+
+### Write call sites
+
+| Trigger | Endpoint | Writes |
+|---|---|---|
+| Public album page loads its data (`viewBeacon()` in `public_album.html`, fired once after the album JSON loads) | `POST /api/public/shares/{share_id}/view` | `albums.increment_view_count` + `album_stats.increment_view_count` |
+| Public "Download all" once the zip is ready | `GET /api/public/shares/{share_id}/download` (only on the `ready` path, not on `202 pending`) | `albums.increment_download_count` + `album_stats.increment_download_count` |
+
+Album pages opened from a collection go through the album's own share link, so they count as album views
+like any other.
+
+### Known gaps and quirks
+
+- **The two writes aren't transactional.** If the second one fails, the running total and the event log
+  can drift apart.
+- **Reset doesn't touch the event log.** After a reset, the header shows 0 but the chart still shows past
+  views.
+- **Deleting an album leaves its events behind.** `delete_album` removes shares, memberships and the album
+  row but not its rows in the stats table, so they become orphans.
+- **No bot or dedup filtering.** Every beacon counts.
+
+---
+
+## Photos: the big picture
+
+Each photo shows **views** and **downloads** as running totals only. There's no history and no chart.
+
+- **A photo view** is one display of that photo in the public single-photo viewer (`/a/{share_id}/{photo_id}`).
+  That covers opening the viewer and moving to the photo with prev/next. Thumbnails on the album grid
+  **don't** count as photo views.
+- **A photo download** is one hit on the public per-photo download link. The count goes up when the endpoint
+  is hit, just before the visitor is redirected to the file.
+
+Where the numbers show up:
+
+- **Album detail** (`album.html`): `N views · N dl` on each photo tile, with sort-by-views and
+  sort-by-downloads options.
+- **All Photos** (`index.html`, the admin home at `/`): the same line on each photo tile.
+
+A photo's counts belong to the **photo**, not to the photo in a given album. If one photo is in two
+albums, views from both albums' share links add to the same numbers. So "Reset counts" on one album also
+zeroes those photos' counts as seen from any other album.
+
+## Photos: how it works
+
+### Running totals on the photo item
+
+`view_count` and `download_count` attributes on the photo's row in the photos table, bumped with
+`UpdateItem ADD … :one` (`database/photos.py`: `increment_photo_view_count`,
+`increment_photo_download_count`). `reset_photo_counts` `SET`s both back to 0. It's called once per member
+photo by the album reset endpoint (`POST /api/albums/{album_id}/reset-counts`), one `UpdateItem` per
+photo.
+
+There is **no photo-level event log**: nothing like `AlbumStatsTableV2` exists for photos, so there's no
+way to ask "when" a photo was viewed, only "how many times since the last reset." The structured CloudWatch
+log line (`public_photo_viewed`, with `share_id`, `album_id`, `photo_id`) is the only record with a
+timestamp.
+
+### Write call sites
+
+| Trigger | Endpoint | Checks | Writes |
+|---|---|---|---|
+| Viewer shows a photo (`viewBeacon(pid)` in `public_photo.html`, called from `renderAt` on first load and every prev/next) | `POST /api/public/shares/{share_id}/photos/{photo_id}/view` | share exists; photo is a member of the share's album | `photos.increment_photo_view_count` |
+| Public per-photo download | `GET /api/public/shares/{share_id}/photos/{photo_id}/download` | share exists; membership; photo exists | `photos.increment_photo_download_count`, then presigned-URL redirect |
+
+Photo events **don't** add to the album's counts: a photo view isn't an album view, and a single-photo
+download isn't an album download.
+
+### Known gaps and quirks
+
+- **No time dimension.** Photo stats can't be charted or windowed.
+- **Counts are global per photo.** They can't be split by album or by share.
+- **Reset is O(photos in album)** as sequential `UpdateItem` calls, and it affects that photo everywhere
+  it appears.
+- **No dedup.** Bouncing between two photos with prev/next counts a view each time.
+
+---
+
+*Out of scope here:* collections keep their own `view_count` (incremented on every public collection data
+fetch), and share records carry a `view_count` attribute initialized to 0.
