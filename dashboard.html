@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --fg: #222;
+      --muted: #888;
+      --border: #e5e5e5;
+      --card: #ffffff;
+      --accent: #2266dd;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .top-header {
+      flex: 0 0 auto;
+      padding: 0.55rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .top-header h1 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .top-header a.signout {
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-decoration: none;
+    }
+    .top-header a.signout:hover { color: var(--fg); text-decoration: underline; }
+
+    .layout {
+      flex: 1 1 auto;
+      display: flex;
+      min-height: 0;
+    }
+    .sidebar {
+      flex: 0 0 220px;
+      background: var(--card);
+      border-right: 1px solid var(--border);
+      padding: 1rem 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      overflow-y: auto;
+    }
+    .sidebar-section { display: flex; flex-direction: column; gap: 0.2rem; }
+    .nav-link {
+      display: block;
+      padding: 0.5rem 0.85rem;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+      border-radius: 6px;
+    }
+    .nav-link:hover { color: var(--fg); background: var(--bg); }
+    .nav-link.active {
+      color: var(--accent);
+      background: rgba(34, 102, 221, 0.08);
+    }
+
+    main {
+      flex: 1 1 auto;
+      padding: 1.5rem 2rem;
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    .drawer-toggle {
+      display: none;
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--fg);
+      font-size: 0.9rem;
+      padding: 0.3rem 0.6rem;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .drawer-toggle:hover { background: var(--bg); }
+
+    @media (max-width: 720px) {
+      .layout { flex-direction: column; }
+      .sidebar {
+        flex: 0 0 auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        display: none;
+      }
+      body.drawer-open .sidebar { display: flex; }
+      .drawer-toggle { display: inline-block; }
+      main { padding: 1.25rem; }
+    }
+
+    .dash-section { margin: 0 0 2rem; }
+    .dash-section h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      margin: 0 0 0.75rem;
+    }
+
+    /* Small thumbnails: five fit across a normal-width screen in one row. */
+    .top-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 160px));
+      gap: 0.85rem;
+    }
+    @media (max-width: 980px) {
+      .top-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+    }
+    .album-card {
+      position: relative;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      color: inherit;
+      text-decoration: none;
+    }
+    .album-card:hover { border-color: var(--accent); }
+    .album-card .rank {
+      position: absolute;
+      top: 0.35rem;
+      left: 0.35rem;
+      background: rgba(0, 0, 0, 0.6);
+      color: white;
+      font-size: 0.7rem;
+      font-weight: 600;
+      border-radius: 4px;
+      padding: 0.1rem 0.35rem;
+    }
+    .album-card .cover {
+      aspect-ratio: 1;
+      width: 100%;
+      background: #ececec;
+      overflow: hidden;
+    }
+    .album-card .cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .album-meta { padding: 0.45rem 0.55rem 0.55rem; }
+    .album-title {
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--fg);
+      margin: 0 0 0.15rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .album-views {
+      font-size: 0.7rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .empty, .loading {
+      color: var(--muted);
+      font-style: italic;
+      padding: 1rem 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="top-header">
+    <button type="button" class="drawer-toggle" id="drawer-toggle" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+    <h1>Your Photographs</h1>
+    <a class="signout" href="/logout">Sign out</a>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav class="sidebar-section">
+        <a class="nav-link active" href="/dashboard">Dashboard</a>
+        <a class="nav-link" href="/">All Photos</a>
+        <a class="nav-link" href="/albums">Albums</a>
+        <a class="nav-link" href="/collections">Collections</a>
+      </nav>
+    </aside>
+    <main>
+      <section class="dash-section" aria-labelledby="top-albums-heading">
+        <h2 id="top-albums-heading">Top 5 viewed albums</h2>
+        <div id="top-grid" class="top-grid" hidden></div>
+        <div id="top-empty" class="empty" hidden>No album views yet.</div>
+        <div id="top-loading" class="loading">Loading…</div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const topGrid = document.getElementById("top-grid");
+    const topEmpty = document.getElementById("top-empty");
+    const topLoading = document.getElementById("top-loading");
+
+    function pluralize(n, word) {
+      return `${n} ${word}${n === 1 ? "" : "s"}`;
+    }
+
+    function buildAlbumCard(album, rank) {
+      const card = document.createElement("a");
+      card.className = "album-card";
+      card.href = `/album/${album.album_id}`;
+
+      const rankEl = document.createElement("span");
+      rankEl.className = "rank";
+      rankEl.textContent = `#${rank}`;
+      card.appendChild(rankEl);
+
+      const cover = document.createElement("div");
+      cover.className = "cover";
+      if (album.cover_thumb_url) {
+        const img = document.createElement("img");
+        img.src = album.cover_thumb_url;
+        img.alt = "";
+        img.loading = "lazy";
+        cover.appendChild(img);
+      }
+      card.appendChild(cover);
+
+      const meta = document.createElement("div");
+      meta.className = "album-meta";
+      const title = document.createElement("div");
+      title.className = "album-title";
+      title.textContent = album.title;
+      title.title = album.title;
+      meta.appendChild(title);
+
+      const displayDate = album.event_date || album.created_at;
+      if (displayDate) {
+        const dateEl = document.createElement("div");
+        dateEl.className = "album-views";
+        dateEl.textContent = new Date(displayDate * 1000).toISOString().slice(0, 10);
+        meta.appendChild(dateEl);
+      }
+
+      const stats = document.createElement("div");
+      stats.className = "album-views";
+      const views = pluralize(album.view_count ?? 0, "view");
+      const downloads = pluralize(album.download_count ?? 0, "download");
+      stats.textContent = `${views} · ${downloads}`;
+      meta.appendChild(stats);
+      card.appendChild(meta);
+
+      return card;
+    }
+
+    async function loadTopAlbums() {
+      try {
+        const resp = await fetch("/api/dashboard/top-albums");
+        if (resp.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const albums = data.albums || [];
+        topLoading.hidden = true;
+        if (!albums.length) {
+          topEmpty.hidden = false;
+          return;
+        }
+        topGrid.innerHTML = "";
+        albums.forEach((a, i) => topGrid.appendChild(buildAlbumCard(a, i + 1)));
+        topGrid.hidden = false;
+      } catch (err) {
+        topLoading.textContent = `Failed to load top albums: ${err.message}`;
+      }
+    }
+
+    loadTopAlbums();
+  </script>
+  <script>
+    (function () {
+      var toggle = document.getElementById("drawer-toggle");
+      if (!toggle) return;
+      toggle.addEventListener("click", function () {
+        var open = document.body.classList.toggle("drawer-open");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.textContent = open ? "✕ Close" : "☰ Menu";
+      });
+    })();
+  </script>
+</body>
+</html>

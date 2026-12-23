@@ -166,6 +166,7 @@ _HERE = Path(__file__).parent
 _INDEX_HTML = _HERE.joinpath("index.html").read_text()
 _PHOTO_HTML = _HERE.joinpath("photo.html").read_text()
 _ALBUMS_HTML = _HERE.joinpath("albums.html").read_text()
+_DASHBOARD_HTML = _HERE.joinpath("dashboard.html").read_text()
 _ALBUM_HTML = _HERE.joinpath("album.html").read_text()
 _COLLECTIONS_HTML = _HERE.joinpath("collections.html").read_text()
 _COLLECTION_HTML = _HERE.joinpath("collection.html").read_text()
@@ -259,6 +260,11 @@ async def index(_email: str = Depends(require_admin)):
     return _INDEX_HTML
 
 
+@app.get("/dashboard", response_class=HTMLResponse)
+async def dashboard_page(_email: str = Depends(require_admin)):
+    return _DASHBOARD_HTML
+
+
 @app.get("/albums", response_class=HTMLResponse)
 async def albums_page(_email: str = Depends(require_admin)):
     return _ALBUMS_HTML
@@ -345,6 +351,40 @@ async def list_albums(_email: str = Depends(require_admin)):
             }
         )
     return {"albums": albums, "cursor": None}
+
+
+DASHBOARD_TOP_ALBUMS_LIMIT = 5
+
+
+@app.get("/api/dashboard/top-albums")
+async def dashboard_top_albums(_email: str = Depends(require_admin)):
+    """
+    The all-time most viewed albums, most viewed first. Ties go to the oldest
+    album (see albums_db.list_most_viewed_albums). Never-viewed albums are
+    left out.
+    """
+    items = await albums_db.list_most_viewed_albums(DASHBOARD_TOP_ALBUMS_LIMIT)
+    albums = []
+    for item in items:
+        cover_photo_id = item.get("cover_photo_id")
+        albums.append(
+            {
+                "album_id": item["album_id"],
+                "title": item.get("title", ""),
+                "view_count": int(item.get("view_count", 0)),
+                "download_count": int(item.get("download_count", 0)),
+                "created_at": int(item.get("created_at", 0)),
+                "event_date": item.get("event_date"),
+                "cover_photo_id": cover_photo_id,
+                "cover_thumb_url": (
+                    _derivative_url(cover_photo_id, "thumb") if cover_photo_id else None
+                ),
+            }
+        )
+    logger.info(
+        json.dumps({"event": "dashboard_top_albums", "count": len(albums)})
+    )
+    return {"albums": albums}
 
 
 def _album_photos_reverse(album: dict) -> bool:
@@ -2206,7 +2246,7 @@ async def login_verify(token: str):
     email = await tokens.consume_token(token)
     if not email or email.lower() not in ADMIN_EMAILS:
         return RedirectResponse(url="/login?error=invalid", status_code=302)
-    response = RedirectResponse(url="/", status_code=302)
+    response = RedirectResponse(url="/dashboard", status_code=302)
     response.set_cookie(
         key=SESSION_COOKIE,
         value=make_session_cookie(email),

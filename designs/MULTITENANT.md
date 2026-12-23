@@ -86,6 +86,9 @@ Bottom line: this is a genuinely large, cross-cutting effort — not a handful o
     ordering) — **swap the partition key attribute** from the constant to `tenant_id`. Query changes from
     `Key("entity_type").eq("ALBUM")` to `Key("tenant_id").eq(my_tenant)`; sort key and `ScanIndexForward=False`
     unchanged.
+  - **`AlbumsTable.ByViewCount`** (dashboard "top viewed", `database/albums.py: list_most_viewed_albums`):
+    same shape and same fix as `ByCreatedAt`: partition on `entity_type = "ALBUM"`, sort on `view_count`.
+    Swap the partition key to `tenant_id`.
   - **`PhotosTable.BySha256`** (`database/photos.py:59-72`, the dedup check): today partition-key-only on
     `sha256`. Make `tenant_id` the GSI's **sort key** (not a concatenated synthetic string) —
     `KeyConditionExpression=Key("sha256").eq(x) & Key("tenant_id").eq(y)`. This is the actual fix for the

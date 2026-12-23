@@ -62,6 +62,101 @@ async def test_list_recent_albums_empty(mock_dynamo_table):
     assert result == []
 
 
+def _album(album_id, views, created_at):
+    return {"album_id": album_id, "view_count": views, "created_at": created_at}
+
+
+async def test_list_most_viewed_albums_queries_by_view_count(mock_dynamo_table):
+    items = [_album("a", 9, 1), _album("b", 5, 2)]
+    mock_dynamo_table.query.return_value = {"Items": items}
+
+    result = await albums.list_most_viewed_albums(5)
+
+    assert [a["album_id"] for a in result] == ["a", "b"]
+    mock_dynamo_table.query.assert_called_once_with(
+        IndexName="ByViewCount",
+        KeyConditionExpression=Key("entity_type").eq("ALBUM")
+        & Key("view_count").gt(0),
+        ScanIndexForward=False,
+        Limit=albums._MOST_VIEWED_PAGE_SIZE,
+    )
+
+
+async def test_list_most_viewed_albums_stops_after_limit(mock_dynamo_table):
+    items = [_album(f"a{i}", 100 - i, i) for i in range(10)]
+    mock_dynamo_table.query.return_value = {
+        "Items": items,
+        "LastEvaluatedKey": {"k": "more"},
+    }
+
+    result = await albums.list_most_viewed_albums(5)
+
+    assert [a["album_id"] for a in result] == ["a0", "a1", "a2", "a3", "a4"]
+    # The 6th item is below the cutoff, so no second page is fetched.
+    mock_dynamo_table.query.assert_called_once()
+
+
+async def test_list_most_viewed_albums_ties_go_to_oldest(mock_dynamo_table):
+    # Index order within a tie is arbitrary; here the newer album comes first.
+    items = [
+        _album("top", 50, 500),
+        _album("new", 10, 300),
+        _album("old", 10, 100),
+        _album("mid", 10, 200),
+    ]
+    mock_dynamo_table.query.return_value = {"Items": items}
+
+    result = await albums.list_most_viewed_albums(3)
+
+    assert [a["album_id"] for a in result] == ["top", "old", "mid"]
+
+
+async def test_list_most_viewed_albums_reads_tie_across_pages(mock_dynamo_table):
+    page1 = [_album("a", 9, 50), _album("b", 4, 40)]
+    page2 = [_album("c", 4, 10), _album("d", 2, 5)]
+    mock_dynamo_table.query.side_effect = [
+        {"Items": page1, "LastEvaluatedKey": {"k": "p2"}},
+        {"Items": page2, "LastEvaluatedKey": {"k": "p3"}},
+    ]
+
+    result = await albums.list_most_viewed_albums(2)
+
+    # "c" ties "b" at the cutoff and is older, so it takes the second slot.
+    assert [a["album_id"] for a in result] == ["a", "c"]
+    assert mock_dynamo_table.query.call_count == 2
+    second_call = mock_dynamo_table.query.call_args_list[1].kwargs
+    assert second_call["ExclusiveStartKey"] == {"k": "p2"}
+
+
+async def test_list_most_viewed_albums_caps_tie_scan(mock_dynamo_table):
+    items = [_album(f"a{i}", 3, 100 - i) for i in range(10)]
+    mock_dynamo_table.query.return_value = {
+        "Items": items,
+        "LastEvaluatedKey": {"k": "more"},
+    }
+
+    result = await albums.list_most_viewed_albums(2, max_scan=4)
+
+    # Only the first 4 tied items are considered; the oldest two of those win.
+    assert [a["album_id"] for a in result] == ["a3", "a2"]
+    mock_dynamo_table.query.assert_called_once()
+
+
+async def test_list_most_viewed_albums_fewer_than_limit(mock_dynamo_table):
+    mock_dynamo_table.query.return_value = {"Items": [_album("a", 1, 1)]}
+
+    result = await albums.list_most_viewed_albums(5)
+
+    assert [a["album_id"] for a in result] == ["a"]
+
+
+async def test_list_most_viewed_albums_zero_limit(mock_dynamo_table):
+    result = await albums.list_most_viewed_albums(0)
+
+    assert result == []
+    mock_dynamo_table.query.assert_not_called()
+
+
 async def test_batch_get_albums_returns_mapping(mock_dynamo_table, dynamo):
     dynamo.batch_get_item.return_value = {
         "Responses": {
