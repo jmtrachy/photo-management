@@ -122,3 +122,57 @@ async def test_get_history_follows_pagination():
     assert result == [{"ts": 1}, {"ts": 2}]
     assert mock_table.query.call_count == 2
     assert mock_table.query.call_args_list[1].kwargs["ExclusiveStartKey"] == {"k": 1}
+
+
+@pytest.mark.asyncio
+async def test_delete_album_events_deletes_by_base_table_key():
+    with patch.object(album_stats, "album_stats_table") as mock_table:
+        mock_table.query.return_value = {
+            "Items": [
+                {"pk": "DATE#2026-09-08", "sk": "TS#1#trip#view#aa"},
+                {"pk": "DATE#2026-09-09", "sk": "TS#2#trip#download#bb"},
+            ],
+        }
+
+        deleted = await album_stats.delete_album_events("trip")
+
+    assert deleted == 2
+    mock_table.query.assert_called_once_with(
+        IndexName="ByAlbum",
+        KeyConditionExpression=Key("album_id").eq("trip"),
+        ProjectionExpression="pk, sk",
+    )
+    batch = mock_table.batch_writer.return_value.__enter__.return_value
+    assert [c.kwargs for c in batch.delete_item.call_args_list] == [
+        {"Key": {"pk": "DATE#2026-09-08", "sk": "TS#1#trip#view#aa"}},
+        {"Key": {"pk": "DATE#2026-09-09", "sk": "TS#2#trip#download#bb"}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delete_album_events_follows_pagination():
+    with patch.object(album_stats, "album_stats_table") as mock_table:
+        mock_table.query.side_effect = [
+            {"Items": [{"pk": "DATE#a", "sk": "TS#1"}], "LastEvaluatedKey": {"k": 1}},
+            {"Items": [{"pk": "DATE#b", "sk": "TS#2"}]},
+        ]
+
+        deleted = await album_stats.delete_album_events("trip")
+
+    assert deleted == 2
+    assert mock_table.query.call_count == 2
+    assert mock_table.query.call_args_list[1].kwargs["ExclusiveStartKey"] == {"k": 1}
+    batch = mock_table.batch_writer.return_value.__enter__.return_value
+    assert batch.delete_item.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_delete_album_events_no_events_returns_zero():
+    with patch.object(album_stats, "album_stats_table") as mock_table:
+        mock_table.query.return_value = {"Items": []}
+
+        deleted = await album_stats.delete_album_events("trip")
+
+    assert deleted == 0
+    batch = mock_table.batch_writer.return_value.__enter__.return_value
+    batch.delete_item.assert_not_called()

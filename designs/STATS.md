@@ -31,7 +31,8 @@ Where the numbers show up:
 - **All Photos** (`index.html`, the admin home at `/`): album view counts in the "Add to album" picker.
 
 **Reset counts** (album detail) sets the album's view/download totals back to zero, along with the totals
-of every photo in the album. It does **not** clear the chart history (see below).
+of every photo in the album, and deletes all of the album's events from the stats table, so the views
+chart starts empty too. It's meant for clearing out test views before an album is shared publicly.
 
 ## Albums: how it works
 
@@ -43,6 +44,11 @@ Each album event is written to two places, one after the other in the same reque
 `UpdateItem ADD … :one` (`database/albums.py`: `increment_view_count`, `increment_download_count`). This
 is what every list and header reads, so showing a total never needs aggregation. `reset_counts` `SET`s
 both back to 0.
+
+The reset endpoint (`POST /api/albums/{album_id}/reset-counts`) also calls
+`album_stats.delete_album_events`, which pages through the album's events on the `ByAlbum` GSI and deletes
+each one by its base-table key (`pk`, `sk`) with a `batch_writer`. The number deleted is logged as
+`events_deleted` on the `album_counts_reset` log line.
 
 ### 2. Event log in the album stats table
 
@@ -99,8 +105,8 @@ like any other.
 
 - **The two writes aren't transactional.** If the second one fails, the running total and the event log
   can drift apart.
-- **Reset doesn't touch the event log.** After a reset, the header shows 0 but the chart still shows past
-  views.
+- **Reset is O(events for the album).** It reads every event for the album and deletes them in batches of
+  25. That's fine for the intended once-per-album use, but it isn't something to run often on a busy album.
 - **Deleting an album leaves its events behind.** `delete_album` removes shares, memberships and the album
   row but not its rows in the stats table, so they become orphans.
 - **No bot or dedup filtering.** Every beacon counts.
