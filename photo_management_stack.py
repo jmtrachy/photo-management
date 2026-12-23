@@ -91,6 +91,18 @@ class PhotoManagementStack(Stack):
             ),
         )
 
+        # Dashboard "top viewed" list. view_count is rewritten on every public
+        # album view, so each view also writes this index.
+        albums_table.add_global_secondary_index(
+            index_name="ByViewCount",
+            partition_key=dynamodb.Attribute(
+                name="entity_type", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="view_count", type=dynamodb.AttributeType.NUMBER
+            ),
+        )
+
         memberships_table = dynamodb.Table(
             self,
             "MembershipsTable",

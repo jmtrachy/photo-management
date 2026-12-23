@@ -28,7 +28,11 @@ Where the numbers show up:
   - **30d**: 30 daily bars
   All three are rolling windows that end "now", not calendar days. The chart shows views only; downloads
   aren't charted.
-- **All Photos** (`index.html`, the admin home at `/`): album view counts in the "Add to album" picker.
+- **Dashboard** (`dashboard.html` at `/dashboard`, where sign-in lands): a "Top 5 viewed albums" row of
+  small cover thumbnails, each with its shoot date and views/downloads. All-time totals, most viewed first.
+  Albums with zero views are left out. **Ties go to the oldest album** (earliest `created_at`), so a newer
+  album has to overtake the leader, not just match it.
+- **All Photos** (`index.html` at `/`): album view counts in the "Add to album" picker.
 
 **Reset counts** (album detail) sets the album's view/download totals back to zero, along with the totals
 of every photo in the album, and deletes all of the album's events from the stats table, so the views
@@ -44,6 +48,13 @@ Each album event is written to two places, one after the other in the same reque
 `UpdateItem ADD … :one` (`database/albums.py`: `increment_view_count`, `increment_download_count`). This
 is what every list and header reads, so showing a total never needs aggregation. `reset_counts` `SET`s
 both back to 0.
+
+The **`ByViewCount` GSI** on the albums table (partition `entity_type = "ALBUM"`, sort `view_count`) serves
+the dashboard's top list (`GET /api/dashboard/top-albums` → `albums.list_most_viewed_albums`). It queries
+in descending order with `view_count > 0`. The index can't sort by `created_at` within a tie, so the query
+keeps reading past the Nth album until it has every album tied at the cutoff count, then orders by
+`(-view_count, created_at)` in memory. Reading is capped at 1,000 items so a huge tie can't turn into a full
+read. Because `view_count` is the index's sort key, every album view also writes to this index.
 
 The reset endpoint (`POST /api/albums/{album_id}/reset-counts`) also calls
 `album_stats.delete_album_events`, which pages through the album's events on the `ByAlbum` GSI and deletes
@@ -127,7 +138,7 @@ Where the numbers show up:
 
 - **Album detail** (`album.html`): `N views · N dl` on each photo tile, with sort-by-views and
   sort-by-downloads options.
-- **All Photos** (`index.html`, the admin home at `/`): the same line on each photo tile.
+- **All Photos** (`index.html` at `/`): the same line on each photo tile.
 
 A photo's counts belong to the **photo**, not to the photo in a given album. If one photo is in two
 albums, views from both albums' share links add to the same numbers. So "Reset counts" on one album also

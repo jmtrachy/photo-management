@@ -2,10 +2,28 @@ import os
 
 from . import dynamodb
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE"])
 
 _BATCH_GET_CHUNK = 100
+
+# Page size for ByViewCount queries, and the most items list_most_viewed_albums
+# will read while collecting albums tied at the cutoff view count.
+_MOST_VIEWED_PAGE_SIZE = 25
+_MOST_VIEWED_MAX_SCAN = 1000
+
+
+class IndexNotReady(Exception):
+    """A GSI exists but DynamoDB is still backfilling it, so it can't be queried yet."""
+
+
+def _is_index_backfilling(e: ClientError) -> bool:
+    err = e.response.get("Error", {})
+    return (
+        err.get("Code") == "ValidationException"
+        and "backfilling" in err.get("Message", "").lower()
+    )
 
 # NOTE: these functions are declared ``async`` so callers can ``await`` them and
 # the app is ready for a future long-running server, but the boto3 calls inside
@@ -45,6 +63,66 @@ async def list_recent_albums(limit: int) -> list[dict]:
         Limit=limit,
     )
     return resp.get("Items", [])
+
+
+async def list_most_viewed_albums(
+    limit: int, max_scan: int = _MOST_VIEWED_MAX_SCAN
+) -> list[dict]:
+    """
+    Return up to ``limit`` albums with the highest ``view_count`` (all time),
+    most viewed first, via the ByViewCount index. Albums that have never been
+    viewed (``view_count`` 0) are excluded.
+
+    Ties go to the **oldest** album (earliest ``created_at``): a newer album
+    has to overtake the current leader, not merely match it. The index only
+    sorts by ``view_count``, so the query keeps reading past the ``limit``-th
+    album until it has every album tied at that cutoff count, then orders by
+    ``(-view_count, created_at)`` in memory. Reading stops after ``max_scan``
+    items to bound the cost of a pathological tie.
+    """
+    if limit <= 0:
+        return []
+    collected: list[dict] = []
+    cutoff: int | None = None
+    query_kwargs: dict = {
+        "IndexName": "ByViewCount",
+        "KeyConditionExpression": Key("entity_type").eq("ALBUM")
+        & Key("view_count").gt(0),
+        "ScanIndexForward": False,
+        "Limit": _MOST_VIEWED_PAGE_SIZE,
+    }
+    done = False
+    while not done:
+        try:
+            resp = albums_table.query(**query_kwargs)
+        except ClientError as e:
+            if _is_index_backfilling(e):
+                raise IndexNotReady("ByViewCount") from e
+            raise
+        for item in resp.get("Items", []):
+            view_count = int(item.get("view_count", 0))
+            if cutoff is not None and view_count < cutoff:
+                done = True
+                break
+            collected.append(item)
+            if len(collected) == limit:
+                cutoff = view_count
+            if len(collected) >= max_scan:
+                done = True
+                break
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        query_kwargs["ExclusiveStartKey"] = last_key
+
+    collected.sort(
+        key=lambda a: (
+            -int(a.get("view_count", 0)),
+            int(a.get("created_at", 0)),
+            a.get("album_id", ""),
+        )
+    )
+    return collected[:limit]
 
 
 async def batch_get_albums(album_ids: list[str]) -> dict[str, dict]:
