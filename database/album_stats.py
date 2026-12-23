@@ -1,6 +1,6 @@
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from . import dynamodb
 from boto3.dynamodb.conditions import Key
@@ -33,11 +33,11 @@ def _date_key(epoch: int) -> str:
 
 
 async def _log_event(album_id: str, event_type: str, epoch: int) -> None:
-    date = _date_key(epoch)
+    day = _date_key(epoch)
     rand = secrets.token_hex(4)
     album_stats_table.put_item(
         Item={
-            "pk": f"DATE#{date}",
+            "pk": f"DATE#{day}",
             "sk": f"TS#{epoch}#{album_id}#{event_type}#{rand}",
             "album_id": album_id,
             "event_type": event_type,
@@ -77,6 +77,43 @@ async def get_stats_for_date(date: str) -> list[dict]:
         if not last_key:
             break
     return rows
+
+
+async def count_events_by_album(start_ts: int, end_ts: int) -> dict[str, dict[str, int]]:
+    """
+    Count every album's events between two moments (epoch seconds, both
+    inclusive). Runs one paginated Query per UTC day the range touches, so the
+    cost follows the number of events in the range, not the number of albums.
+    Events are tallied page by page rather than held in memory.
+
+    :param start_ts: Inclusive lower bound
+    :param end_ts: Inclusive upper bound
+    :return: album_id -> {event_type: count}. Albums without events are absent
+    """
+    counts: dict[str, dict[str, int]] = {}
+    # sk starts with "TS#<epoch>#", so it sorts by time within a day. "$" is the
+    # character right after "#", which makes the upper bound cover every event
+    # in the end_ts second.
+    sk_range = Key("sk").between(f"TS#{start_ts}#", f"TS#{end_ts}$")
+    day = date.fromisoformat(_date_key(start_ts))
+    last_day = date.fromisoformat(_date_key(end_ts))
+    while day <= last_day:
+        kw: dict = {
+            "KeyConditionExpression": Key("pk").eq(f"DATE#{day.isoformat()}") & sk_range,
+            "ProjectionExpression": "album_id, event_type",
+        }
+        while True:
+            resp = album_stats_table.query(**kw)
+            for event in resp.get("Items", []):
+                by_type = counts.setdefault(event["album_id"], {})
+                event_type = event["event_type"]
+                by_type[event_type] = by_type.get(event_type, 0) + 1
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kw["ExclusiveStartKey"] = last_key
+        day += timedelta(days=1)
+    return counts
 
 
 async def get_history(

@@ -353,18 +353,14 @@ async def list_albums(_email: str = Depends(require_admin)):
     return {"albums": albums, "cursor": None}
 
 
-DASHBOARD_TOP_ALBUMS_LIMIT = 5
+DASHBOARD_TOP_ALBUMS_LIMIT = 12
+_WEEK_SECONDS = 7 * 86400
 
 
-@app.get("/api/dashboard/top-albums")
-async def dashboard_top_albums(_email: str = Depends(require_admin)):
-    """
-    The all-time most viewed albums, most viewed first. Ties go to the oldest
-    album (see albums_db.list_most_viewed_albums). Never-viewed albums are
-    left out.
-    """
+async def _top_albums_all_time() -> list[dict]:
+    """The most viewed albums ever, carrying their running totals."""
     try:
-        items = await albums_db.list_most_viewed_albums(DASHBOARD_TOP_ALBUMS_LIMIT)
+        return await albums_db.list_most_viewed_albums(DASHBOARD_TOP_ALBUMS_LIMIT)
     except albums_db.IndexNotReady:
         # Right after the ByViewCount GSI is added, DynamoDB rejects queries
         # until its backfill finishes. Tell the page to say so, not 500.
@@ -373,6 +369,45 @@ async def dashboard_top_albums(_email: str = Depends(require_admin)):
             status_code=503,
             detail="Top albums are still being indexed. Try again in a few minutes.",
         )
+
+
+async def _top_albums_past_week() -> list[dict]:
+    """
+    The most viewed albums of the last 7 days, with view_count and
+    download_count replaced by the counts within those 7 days.
+    """
+    end = int(time.time())
+    counts = await album_stats_db.count_events_by_album(end - _WEEK_SECONDS, end)
+    items = await albums_db.top_albums_by_views(
+        {aid: by_type.get("view", 0) for aid, by_type in counts.items()},
+        DASHBOARD_TOP_ALBUMS_LIMIT,
+    )
+    return [
+        {
+            **item,
+            "view_count": counts[item["album_id"]].get("view", 0),
+            "download_count": counts[item["album_id"]].get("download", 0),
+        }
+        for item in items
+    ]
+
+
+@app.get("/api/dashboard/top-albums")
+async def dashboard_top_albums(
+    window: str = "7d", _email: str = Depends(require_admin)
+):
+    """
+    The most viewed albums, most viewed first, over a rolling 7 days ending
+    now (window=7d) or all time (window=all). The counts returned cover the
+    same window. Ties go to the oldest album. Albums with no views in the
+    window are left out.
+    """
+    if window == "7d":
+        items = await _top_albums_past_week()
+    elif window == "all":
+        items = await _top_albums_all_time()
+    else:
+        raise HTTPException(status_code=400, detail="window must be '7d' or 'all'")
     albums = []
     for item in items:
         cover_photo_id = item.get("cover_photo_id")
@@ -391,9 +426,11 @@ async def dashboard_top_albums(_email: str = Depends(require_admin)):
             }
         )
     logger.info(
-        json.dumps({"event": "dashboard_top_albums", "count": len(albums)})
+        json.dumps(
+            {"event": "dashboard_top_albums", "window": window, "count": len(albums)}
+        )
     )
-    return {"albums": albums}
+    return {"window": window, "albums": albums}
 
 
 def _album_photos_reverse(album: dict) -> bool:

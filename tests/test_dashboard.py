@@ -39,11 +39,12 @@ async def test_top_albums_returns_cards_in_db_order():
     ) as mock_list, patch.object(
         app, "_derivative_url", side_effect=lambda pid, v: f"https://cdn/{pid}/{v}"
     ):
-        result = await app.dashboard_top_albums(_email="admin@example.com")
+        result = await app.dashboard_top_albums(window="all", _email="admin@example.com")
 
     mock_list.assert_awaited_once_with(app.DASHBOARD_TOP_ALBUMS_LIMIT)
-    assert app.DASHBOARD_TOP_ALBUMS_LIMIT == 5
+    assert app.DASHBOARD_TOP_ALBUMS_LIMIT == 12
     assert result == {
+        "window": "all",
         "albums": [
             {
                 "album_id": "a1",
@@ -73,9 +74,9 @@ async def test_top_albums_empty():
     with patch.object(
         app.albums_db, "list_most_viewed_albums", AsyncMock(return_value=[])
     ):
-        result = await app.dashboard_top_albums(_email="admin@example.com")
+        result = await app.dashboard_top_albums(window="all", _email="admin@example.com")
 
-    assert result == {"albums": []}
+    assert result == {"window": "all", "albums": []}
 
 
 async def test_top_albums_returns_503_while_index_backfills():
@@ -85,10 +86,44 @@ async def test_top_albums_returns_503_while_index_backfills():
         AsyncMock(side_effect=app.albums_db.IndexNotReady("ByViewCount")),
     ):
         with pytest.raises(app.HTTPException) as exc_info:
-            await app.dashboard_top_albums(_email="admin@example.com")
+            await app.dashboard_top_albums(window="all", _email="admin@example.com")
 
     assert exc_info.value.status_code == 503
     assert "indexed" in exc_info.value.detail
+
+
+async def test_top_albums_defaults_to_past_week_with_windowed_counts():
+    now = 1_800_000_000
+    counts = {"a1": {"view": 3, "download": 1}, "a2": {"view": 2}, "a3": {"download": 4}}
+    items = [
+        {"album_id": "a1", "title": "Lake", "view_count": 500, "download_count": 90},
+        {"album_id": "a2", "title": "Hike", "view_count": 700, "download_count": 80},
+    ]
+    with patch.object(app.time, "time", return_value=now), patch.object(
+        app.album_stats_db, "count_events_by_album", AsyncMock(return_value=counts)
+    ) as mock_count, patch.object(
+        app.albums_db, "top_albums_by_views", AsyncMock(return_value=items)
+    ) as mock_top:
+        result = await app.dashboard_top_albums(_email="admin@example.com")
+
+    mock_count.assert_awaited_once_with(now - 7 * 86400, now)
+    mock_top.assert_awaited_once_with({"a1": 3, "a2": 2, "a3": 0}, 12)
+    assert result["window"] == "7d"
+    assert [
+        (a["album_id"], a["view_count"], a["download_count"]) for a in result["albums"]
+    ] == [("a1", 3, 1), ("a2", 2, 0)]
+
+
+async def test_top_albums_rejects_unknown_window():
+    with pytest.raises(app.HTTPException) as exc_info:
+        await app.dashboard_top_albums(window="24h", _email="admin@example.com")
+
+    assert exc_info.value.status_code == 400
+
+
+async def test_dashboard_dropdown_starts_on_past_week():
+    assert '<option value="7d" selected>Past week</option>' in app._DASHBOARD_HTML
+    assert '<option value="all">All time</option>' in app._DASHBOARD_HTML
 
 
 async def test_dashboard_page_serves_dashboard_html():
