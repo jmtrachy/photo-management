@@ -110,18 +110,36 @@
     }
 
     .dash-section { margin: 0 0 2rem; }
+    .dash-section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 0.75rem;
+      margin: 0 0 0.75rem;
+    }
     .dash-section h2 {
       font-size: 1rem;
       font-weight: 600;
-      margin: 0 0 0.75rem;
+      margin: 0;
+    }
+    .dash-section select {
+      font: inherit;
+      font-size: 0.85rem;
+      color: var(--fg);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.25rem 0.5rem;
     }
 
-    /* Small thumbnails: five fit across a normal-width screen in one row. */
+    /* Small thumbnails: twelve make two rows of six on a normal-width screen. */
     .top-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 160px));
+      grid-template-columns: repeat(6, minmax(0, 160px));
       gap: 0.85rem;
     }
+    /* Without this, display: grid above would override the hidden attribute. */
+    .top-grid[hidden] { display: none; }
     @media (max-width: 980px) {
       .top-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
     }
@@ -199,9 +217,16 @@
     </aside>
     <main>
       <section class="dash-section" aria-labelledby="top-albums-heading">
-        <h2 id="top-albums-heading">Top 5 viewed albums</h2>
+        <div class="dash-section-header">
+          <h2 id="top-albums-heading">Top 12 viewed albums</h2>
+          <!-- autocomplete="off" stops browsers restoring an old choice on reload. -->
+          <select id="top-window" aria-label="Time period" autocomplete="off">
+            <option value="7d" selected>Past week</option>
+            <option value="all">All time</option>
+          </select>
+        </div>
         <div id="top-grid" class="top-grid" hidden></div>
-        <div id="top-empty" class="empty" hidden>No album views yet.</div>
+        <div id="top-empty" class="empty" hidden></div>
         <div id="top-loading" class="loading">Loading…</div>
       </section>
     </main>
@@ -211,6 +236,16 @@
     const topGrid = document.getElementById("top-grid");
     const topEmpty = document.getElementById("top-empty");
     const topLoading = document.getElementById("top-loading");
+    const topWindow = document.getElementById("top-window");
+
+    const EMPTY_TEXT = {
+      "7d": "No album views in the past week.",
+      "all": "No album views yet.",
+    };
+
+    // Goes up on every load, so a slow response for a period the admin has
+    // since switched away from is ignored.
+    let latestLoad = 0;
 
     function pluralize(n, word) {
       return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -265,8 +300,15 @@
     }
 
     async function loadTopAlbums() {
+      const load = ++latestLoad;
+      const period = topWindow.value;
+      topGrid.hidden = true;
+      topEmpty.hidden = true;
+      topLoading.textContent = "Loading…";
+      topLoading.hidden = false;
       try {
-        const resp = await fetch("/api/dashboard/top-albums");
+        const resp = await fetch(`/api/dashboard/top-albums?window=${period}`);
+        if (load !== latestLoad) return;
         if (resp.status === 401) {
           window.location.href = "/login";
           return;
@@ -277,14 +319,17 @@
             const body = await resp.json();
             if (body.detail) detail = body.detail;
           } catch (_e) {}
+          if (load !== latestLoad) return;
           topLoading.textContent = detail;
           return;
         }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
+        if (load !== latestLoad) return;
         const albums = data.albums || [];
         topLoading.hidden = true;
         if (!albums.length) {
+          topEmpty.textContent = EMPTY_TEXT[period];
           topEmpty.hidden = false;
           return;
         }
@@ -292,10 +337,12 @@
         albums.forEach((a, i) => topGrid.appendChild(buildAlbumCard(a, i + 1)));
         topGrid.hidden = false;
       } catch (err) {
+        if (load !== latestLoad) return;
         topLoading.textContent = `Failed to load top albums: ${err.message}`;
       }
     }
 
+    topWindow.addEventListener("change", loadTopAlbums);
     loadTopAlbums();
   </script>
   <script>

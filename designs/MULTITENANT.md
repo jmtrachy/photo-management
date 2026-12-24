@@ -89,6 +89,11 @@ Bottom line: this is a genuinely large, cross-cutting effort — not a handful o
   - **`AlbumsTable.ByViewCount`** (dashboard "top viewed", `database/albums.py: list_most_viewed_albums`):
     same shape and same fix as `ByCreatedAt`: partition on `entity_type = "ALBUM"`, sort on `view_count`.
     Swap the partition key to `tenant_id`.
+  - **`AlbumStatsTableV2` primary key** (dashboard "top viewed" for the past week,
+    `database/album_stats.py: count_events_by_album`): `pk = DATE#<day>` holds every tenant's events. Prefix
+    the partition key with the tenant (`TENANT#<id>#DATE#<day>`) so one tenant's dashboard reads and ranks
+    only its own events. This is the base table's key, not a GSI, so it needs new items rather than a new
+    index.
   - **`PhotosTable.BySha256`** (`database/photos.py:59-72`, the dedup check): today partition-key-only on
     `sha256`. Make `tenant_id` the GSI's **sort key** (not a concatenated synthetic string) —
     `KeyConditionExpression=Key("sha256").eq(x) & Key("tenant_id").eq(y)`. This is the actual fix for the

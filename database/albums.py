@@ -9,7 +9,8 @@ albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE"])
 _BATCH_GET_CHUNK = 100
 
 # Page size for ByViewCount queries, and the most items list_most_viewed_albums
-# will read while collecting albums tied at the cutoff view count.
+# or top_albums_by_views will read while collecting albums tied at the cutoff
+# view count.
 _MOST_VIEWED_PAGE_SIZE = 25
 _MOST_VIEWED_MAX_SCAN = 1000
 
@@ -123,6 +124,46 @@ async def list_most_viewed_albums(
         )
     )
     return collected[:limit]
+
+
+async def top_albums_by_views(
+    views_by_album: dict[str, int], limit: int, max_scan: int = _MOST_VIEWED_MAX_SCAN
+) -> list[dict]:
+    """
+    Return up to ``limit`` album records ranked by the given view counts (for
+    example, views in the past week), most viewed first. The records are
+    unchanged: their ``view_count`` is still the all-time total.
+
+    Albums with no views, and ids whose album no longer exists, are left out.
+    Ties go to the **oldest** album, as in list_most_viewed_albums. Only the
+    leading albums are fetched: reading stops once ``limit`` albums and
+    everything tied with the last of them are in hand, or after ``max_scan``
+    ids.
+    """
+    if limit <= 0:
+        return []
+    ranked = sorted(
+        (aid for aid, views in views_by_album.items() if views > 0),
+        key=lambda aid: (-views_by_album[aid], aid),
+    )[:max_scan]
+    found: list[dict] = []
+    for i in range(0, len(ranked), _BATCH_GET_CHUNK):
+        chunk = ranked[i : i + _BATCH_GET_CHUNK]
+        if len(found) >= limit:
+            cutoff = views_by_album[found[limit - 1]["album_id"]]
+            if views_by_album[chunk[0]] < cutoff:
+                break
+        album_by_id = await batch_get_albums(chunk)
+        found.extend(album_by_id[aid] for aid in chunk if aid in album_by_id)
+
+    found.sort(
+        key=lambda a: (
+            -views_by_album[a["album_id"]],
+            int(a.get("created_at", 0)),
+            a["album_id"],
+        )
+    )
+    return found[:limit]
 
 
 async def batch_get_albums(album_ids: list[str]) -> dict[str, dict]:

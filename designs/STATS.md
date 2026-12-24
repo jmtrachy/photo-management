@@ -28,9 +28,11 @@ Where the numbers show up:
   - **30d**: 30 daily bars
   All three are rolling windows that end "now", not calendar days. The chart shows views only; downloads
   aren't charted.
-- **Dashboard** (`dashboard.html` at `/dashboard`, where sign-in lands): a "Top 5 viewed albums" row of
-  small cover thumbnails, each with its shoot date and views/downloads. All-time totals, most viewed first.
-  Albums with zero views are left out. **Ties go to the oldest album** (earliest `created_at`), so a newer
+- **Dashboard** (`dashboard.html` at `/dashboard`, where sign-in lands): a "Top 12 viewed albums" grid
+  of small cover thumbnails, each with its shoot date and views/downloads, most viewed first. A dropdown
+  switches between **Past week** (the default: a rolling 7 days ending now, with views and downloads counted
+  within those 7 days) and **All time** (running totals). Albums with zero views in the chosen period are
+  left out. **Ties go to the oldest album** (earliest `created_at`), so a newer
   album has to overtake the leader, not just match it.
 - **All Photos** (`index.html` at `/`): album view counts in the "Add to album" picker.
 
@@ -50,7 +52,7 @@ is what every list and header reads, so showing a total never needs aggregation.
 both back to 0.
 
 The **`ByViewCount` GSI** on the albums table (partition `entity_type = "ALBUM"`, sort `view_count`) serves
-the dashboard's top list (`GET /api/dashboard/top-albums` → `albums.list_most_viewed_albums`). It queries
+the dashboard's all-time top list (`GET /api/dashboard/top-albums?window=all` → `albums.list_most_viewed_albums`). It queries
 in descending order with `view_count > 0`. The index can't sort by `created_at` within a tie, so the query
 keeps reading past the Nth album until it has every album tied at the cutoff count, then orders by
 `(-view_count, created_at)` in memory. Reading is capped at 1,000 items so a huge tie can't turn into a full
@@ -78,9 +80,9 @@ Design points:
 - **Raw events, not pre-aggregated counters.** Bucketing happens when the data is read, so any window
   (hourly, 6-hourly, daily, in any timezone) can be sliced from the same data without deciding up front.
 - **Date-first primary key.** `pk=DATE#…` means "everything that happened across every album on day X" is a
-  single `Query`, however many albums exist. `get_stats_for_date` implements this. Nothing in the app calls
-  it yet (only tests do). It's there for a future cross-album "what changed yesterday" or "hottest albums"
-  report.
+  single `Query`, however many albums exist. `count_events_by_album` uses this for the
+  dashboard's past-week list (see below). `get_stats_for_date` returns one day's raw events; nothing in the
+  app calls it yet (only tests do).
 - **`ByAlbum` GSI** (`album_id` + numeric `ts`) gives the inverse lookup: one album's events in time order,
   with an optional `between(start_ts, end_ts)` range. `get_history` uses this.
 - **The random suffix on `sk` matters.** Without it, two events for the same album and type in the same
@@ -101,6 +103,22 @@ Design points:
    `(ts - start) // bucket_seconds`.
 5. Return `[{start, views}, …]` with epoch-second bucket starts. The browser formats the labels in its own
    timezone.
+
+### Past-week top albums request flow
+
+`GET /api/dashboard/top-albums?window=7d` (admin only, and the default window; `app.py`:
+`dashboard_top_albums`):
+
+1. `end = now`, `start = end - 7 days`.
+2. `album_stats.count_events_by_album(start, end)` queries each `DATE#` partition the range touches (8 at
+   most), limited to the range by `sk`, and tallies events per album and type.
+3. `albums.top_albums_by_views` ranks the albums by that view count and batch-fetches records from the top
+   until it has 12 albums plus everything tied with the 12th (at most 1,000 ids). Ties go to the oldest
+   album. Events left behind by deleted albums are skipped.
+4. The response's `view_count` and `download_count` are the counts within the window.
+
+The cost follows the number of events in the week, not the number of albums. If weekly traffic ever reaches
+hundreds of thousands of events, this read gets slow, and per-day counters per album would be the next step.
 
 ### Write call sites
 

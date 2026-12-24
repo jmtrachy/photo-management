@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
@@ -324,3 +326,76 @@ async def test_increment_download_count(mock_dynamo_table):
         UpdateExpression="ADD download_count :one",
         ExpressionAttributeValues={":one": 1},
     )
+
+
+def _patch_batch_get(records):
+    async def fake(album_ids):
+        return {aid: records[aid] for aid in album_ids if aid in records}
+
+    return patch.object(albums, "batch_get_albums", side_effect=fake)
+
+
+async def test_top_albums_by_views_ranks_and_drops_zero_and_missing():
+    # All-time view_count deliberately disagrees with the counts passed in.
+    records = {
+        "a": _album("a", 1, 10),
+        "b": _album("b", 999, 20),
+        "zero": _album("zero", 50, 30),
+    }
+    with _patch_batch_get(records) as mock_get:
+        result = await albums.top_albums_by_views(
+            {"b": 2, "a": 5, "zero": 0, "deleted": 9}, 12
+        )
+
+    assert [a["album_id"] for a in result] == ["a", "b"]
+    mock_get.assert_called_once_with(["deleted", "a", "b"])
+
+
+async def test_top_albums_by_views_ties_go_to_oldest():
+    records = {
+        "a": _album("a", 0, 300),
+        "b": _album("b", 0, 100),
+        "c": _album("c", 0, 200),
+        "top": _album("top", 0, 900),
+    }
+    with _patch_batch_get(records):
+        result = await albums.top_albums_by_views(
+            {"a": 1, "b": 1, "c": 1, "top": 2}, 3
+        )
+
+    assert [a["album_id"] for a in result] == ["top", "b", "c"]
+
+
+async def test_top_albums_by_views_reads_only_as_far_as_the_cutoff_tie(monkeypatch):
+    monkeypatch.setattr(albums, "_BATCH_GET_CHUNK", 2)
+    records = {k: _album(k, 0, 100 - i) for i, k in enumerate("abcdef")}
+    views = {"a": 9, "b": 4, "c": 4, "d": 3, "e": 2, "f": 1}
+    with _patch_batch_get(records) as mock_get:
+        result = await albums.top_albums_by_views(views, 2)
+
+    # "c" ties "b" and is older; "e"/"f" can't make the list, so aren't read.
+    assert [a["album_id"] for a in result] == ["a", "c"]
+    assert [c.args[0] for c in mock_get.call_args_list] == [["a", "b"], ["c", "d"]]
+
+
+async def test_top_albums_by_views_reads_past_deleted_albums(monkeypatch):
+    monkeypatch.setattr(albums, "_BATCH_GET_CHUNK", 2)
+    with _patch_batch_get({"c": _album("c", 0, 1)}):
+        result = await albums.top_albums_by_views({"x": 9, "y": 8, "c": 1}, 1)
+
+    assert [a["album_id"] for a in result] == ["c"]
+
+
+async def test_top_albums_by_views_caps_scan():
+    records = {k: _album(k, 0, 1) for k in "abcd"}
+    with _patch_batch_get(records) as mock_get:
+        await albums.top_albums_by_views({k: 1 for k in "abcd"}, 1, max_scan=3)
+
+    mock_get.assert_called_once_with(["a", "b", "c"])
+
+
+async def test_top_albums_by_views_no_views_reads_nothing():
+    with _patch_batch_get({}) as mock_get:
+        assert await albums.top_albums_by_views({}, 12) == []
+
+    mock_get.assert_not_called()
