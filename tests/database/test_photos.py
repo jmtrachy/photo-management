@@ -228,3 +228,23 @@ async def test_delete_photo_deletes_item():
     mock_table.delete_item.assert_called_once_with(
         Key={"photo_id": "sunset_01_abc123"}
     )
+
+
+async def test_list_most_viewed_photos_queries_index_and_breaks_ties_by_taken_at():
+    items = [
+        {"photo_id": "top", "view_count": 9, "taken_at": 900},
+        {"photo_id": "newer", "view_count": 4, "taken_at": 300},
+        {"photo_id": "older", "view_count": 4, "taken_at": 100},
+    ]
+    with patch.object(photos, "photos_table") as mock_table:
+        mock_table.query.return_value = {"Items": items}
+
+        result = await photos.list_most_viewed_photos(2)
+
+    assert [p["photo_id"] for p in result] == ["top", "older"]
+    kwargs = mock_table.query.call_args.kwargs
+    assert kwargs["IndexName"] == "ByViewCount"
+    assert kwargs["KeyConditionExpression"] == (
+        Key("entity_type").eq("PHOTO") & Key("view_count").gt(0)
+    )
+    assert kwargs["ScanIndexForward"] is False

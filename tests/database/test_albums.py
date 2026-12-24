@@ -4,7 +4,7 @@ import pytest
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from database import albums
+from database import albums, most_viewed
 
 pytestmark = pytest.mark.asyncio
 db_module = albums
@@ -81,7 +81,7 @@ async def test_list_most_viewed_albums_queries_by_view_count(mock_dynamo_table):
         KeyConditionExpression=Key("entity_type").eq("ALBUM")
         & Key("view_count").gt(0),
         ScanIndexForward=False,
-        Limit=albums._MOST_VIEWED_PAGE_SIZE,
+        Limit=most_viewed.PAGE_SIZE,
     )
 
 
@@ -165,7 +165,7 @@ async def test_list_most_viewed_albums_backfilling_raises_index_not_ready(
         "Cannot read from backfilling global secondary index: ByViewCount",
     )
 
-    with pytest.raises(albums.IndexNotReady):
+    with pytest.raises(most_viewed.IndexNotReady):
         await albums.list_most_viewed_albums(5)
 
 
@@ -173,6 +173,13 @@ async def test_list_most_viewed_albums_other_errors_propagate(mock_dynamo_table)
     mock_dynamo_table.query.side_effect = _client_error(
         "ValidationException", "Some other problem"
     )
+    mock_dynamo_table.meta.client.describe_table.return_value = {
+        "Table": {
+            "GlobalSecondaryIndexes": [
+                {"IndexName": "ByViewCount", "IndexStatus": "ACTIVE"}
+            ]
+        }
+    }
 
     with pytest.raises(ClientError):
         await albums.list_most_viewed_albums(5)

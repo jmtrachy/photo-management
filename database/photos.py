@@ -2,6 +2,7 @@ import os
 from typing_extensions import Any
 
 from . import dynamodb
+from .most_viewed import query_most_viewed
 from boto3.dynamodb.conditions import Key
 
 _BATCH_GET_CHUNK = 100
@@ -121,6 +122,25 @@ async def get_most_recent_photos(num_photos=50) -> dict[str, dict[str, Any]]:
         KeyConditionExpression=Key("entity_type").eq("PHOTO"),
         ScanIndexForward=False,
         Limit=num_photos,
+    )
+
+
+async def list_most_viewed_photos(limit: int) -> list[dict]:
+    """
+    Return up to ``limit`` photos with the highest all-time ``view_count``, most
+    viewed first, via the ByViewCount index. Never-viewed photos are excluded.
+    Ties go to the **oldest** photo (earliest ``taken_at``). See
+    query_most_viewed.
+
+    The index holds only photo_id, entity_type, view_count, download_count and
+    taken_at, so that's all the records contain.
+    """
+    return await query_most_viewed(
+        photos_table,
+        entity_type="PHOTO",
+        id_key="photo_id",
+        age_key="taken_at",
+        limit=limit,
     )
 
 
