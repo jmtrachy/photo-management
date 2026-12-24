@@ -229,6 +229,14 @@
         <div id="top-empty" class="empty" hidden></div>
         <div id="top-loading" class="loading">Loading…</div>
       </section>
+      <section class="dash-section" aria-labelledby="hot-photos-heading">
+        <div class="dash-section-header">
+          <h2 id="hot-photos-heading">Hot Photos</h2>
+        </div>
+        <div id="photos-grid" class="top-grid" hidden></div>
+        <div id="photos-empty" class="empty" hidden>No photo views yet.</div>
+        <div id="photos-loading" class="loading">Loading…</div>
+      </section>
     </main>
   </div>
 
@@ -342,8 +350,84 @@
       }
     }
 
+    function buildPhotoCard(photo, rank) {
+      const card = document.createElement("a");
+      card.className = "album-card";
+      card.href = `/photo/${encodeURIComponent(photo.photo_id)}`;
+
+      const taken = photo.taken_at
+        ? new Date(photo.taken_at * 1000).toLocaleDateString()
+        : "";
+
+      const rankEl = document.createElement("span");
+      rankEl.className = "rank";
+      rankEl.textContent = `#${rank}`;
+      card.appendChild(rankEl);
+
+      const cover = document.createElement("div");
+      cover.className = "cover";
+      const img = document.createElement("img");
+      img.src = photo.thumb_url;
+      img.alt = taken ? `Photo taken ${taken}` : "Photo";
+      img.loading = "lazy";
+      cover.appendChild(img);
+      card.appendChild(cover);
+
+      const meta = document.createElement("div");
+      meta.className = "album-meta";
+      if (taken) {
+        const dateEl = document.createElement("div");
+        dateEl.className = "album-views";
+        dateEl.textContent = taken;
+        meta.appendChild(dateEl);
+      }
+      const stats = document.createElement("div");
+      stats.className = "album-views";
+      const views = pluralize(photo.view_count ?? 0, "view");
+      const downloads = pluralize(photo.download_count ?? 0, "download");
+      stats.textContent = `${views} · ${downloads}`;
+      meta.appendChild(stats);
+      card.appendChild(meta);
+
+      return card;
+    }
+
+    async function loadHotPhotos() {
+      const grid = document.getElementById("photos-grid");
+      const loading = document.getElementById("photos-loading");
+      try {
+        const resp = await fetch("/api/dashboard/top-photos");
+        if (resp.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (resp.status === 503) {
+          let detail = "Hot photos are still being indexed. Try again in a few minutes.";
+          try {
+            const body = await resp.json();
+            if (body.detail) detail = body.detail;
+          } catch (_e) {}
+          loading.textContent = detail;
+          return;
+        }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const photos = (await resp.json()).photos || [];
+        loading.hidden = true;
+        if (!photos.length) {
+          document.getElementById("photos-empty").hidden = false;
+          return;
+        }
+        photos.forEach((p, i) => grid.appendChild(buildPhotoCard(p, i + 1)));
+        grid.hidden = false;
+      } catch (err) {
+        loading.hidden = false;
+        loading.textContent = `Failed to load hot photos: ${err.message}`;
+      }
+    }
+
     topWindow.addEventListener("change", loadTopAlbums);
     loadTopAlbums();
+    loadHotPhotos();
   </script>
   <script>
     (function () {

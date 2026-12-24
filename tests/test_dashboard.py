@@ -83,7 +83,7 @@ async def test_top_albums_returns_503_while_index_backfills():
     with patch.object(
         app.albums_db,
         "list_most_viewed_albums",
-        AsyncMock(side_effect=app.albums_db.IndexNotReady("ByViewCount")),
+        AsyncMock(side_effect=app.most_viewed_db.IndexNotReady("ByViewCount")),
     ):
         with pytest.raises(app.HTTPException) as exc_info:
             await app.dashboard_top_albums(window="all", _email="admin@example.com")
@@ -157,3 +157,63 @@ async def test_admin_pages_link_to_dashboard(page):
     html = (app._HERE / page).read_text()
 
     assert '<a class="nav-link" href="/dashboard">Dashboard</a>' in html
+
+
+async def test_top_photos_returns_cards_in_db_order():
+    items = [
+        {"photo_id": "p1", "taken_at": 100, "view_count": 9, "download_count": 2},
+        {"photo_id": "p2", "taken_at": 50, "view_count": 4},
+    ]
+    with patch.object(
+        app.photos_db, "list_most_viewed_photos", AsyncMock(return_value=items)
+    ) as mock_list, patch.object(
+        app, "_derivative_url", side_effect=lambda pid, v: f"https://cdn/{pid}/{v}"
+    ):
+        result = await app.dashboard_top_photos(_email="admin")
+
+    mock_list.assert_awaited_once_with(12)
+    assert result == {
+        "photos": [
+            {
+                "photo_id": "p1",
+                "thumb_url": "https://cdn/p1/thumb",
+                "taken_at": 100,
+                "view_count": 9,
+                "download_count": 2,
+            },
+            {
+                "photo_id": "p2",
+                "thumb_url": "https://cdn/p2/thumb",
+                "taken_at": 50,
+                "view_count": 4,
+                "download_count": 0,
+            },
+        ]
+    }
+
+
+async def test_top_photos_returns_503_while_index_is_not_ready():
+    with patch.object(
+        app.photos_db,
+        "list_most_viewed_photos",
+        AsyncMock(side_effect=app.most_viewed_db.IndexNotReady("ByViewCount")),
+    ):
+        with pytest.raises(app.HTTPException) as exc_info:
+            await app.dashboard_top_photos(_email="admin")
+
+    assert exc_info.value.status_code == 503
+    assert "still being indexed" in exc_info.value.detail
+
+
+async def test_top_photos_requires_admin():
+    route = next(
+        r
+        for r in app.app.routes
+        if getattr(r, "path", "") == "/api/dashboard/top-photos"
+    )
+    assert app.require_admin in [d.call for d in route.dependant.dependencies]
+
+
+async def test_dashboard_shows_hot_photos_below_albums():
+    page = app._DASHBOARD_HTML
+    assert page.index('id="top-albums-heading"') < page.index('id="hot-photos-heading"')

@@ -89,6 +89,8 @@ Bottom line: this is a genuinely large, cross-cutting effort — not a handful o
   - **`AlbumsTable.ByViewCount`** (dashboard "top viewed", `database/albums.py: list_most_viewed_albums`):
     same shape and same fix as `ByCreatedAt`: partition on `entity_type = "ALBUM"`, sort on `view_count`.
     Swap the partition key to `tenant_id`.
+  - **`PhotosTable.ByViewCount`** (dashboard "Hot Photos", `database/photos.py: list_most_viewed_photos`):
+    same shape and same fix, with `entity_type = "PHOTO"` as today's partition.
   - **`AlbumStatsTableV2` primary key** (dashboard "top viewed" for the past week,
     `database/album_stats.py: count_events_by_album`): `pk = DATE#<day>` holds every tenant's events. Prefix
     the partition key with the tenant (`TENANT#<id>#DATE#<day>`) so one tenant's dashboard reads and ranks

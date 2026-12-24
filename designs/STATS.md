@@ -58,6 +58,10 @@ keeps reading past the Nth album until it has every album tied at the cutoff cou
 `(-view_count, created_at)` in memory. Reading is capped at 1,000 items so a huge tie can't turn into a full
 read. Because `view_count` is the index's sort key, every album view also writes to this index.
 
+CloudFormation doesn't wait for a new index to be built, so queries can fail for a while after the deploy that
+adds one. `database/most_viewed.py` then checks the index's status and raises `IndexNotReady`, and the endpoint
+returns a 503 that the dashboard shows as "still being indexed".
+
 The reset endpoint (`POST /api/albums/{album_id}/reset-counts`) also calls
 `album_stats.delete_album_events`, which pages through the album's events on the `ByAlbum` GSI and deletes
 each one by its base-table key (`pk`, `sk`) with a `batch_writer`. The number deleted is logged as
@@ -157,6 +161,9 @@ Where the numbers show up:
 - **Album detail** (`album.html`): `N views · N dl` on each photo tile, with sort-by-views and
   sort-by-downloads options.
 - **All Photos** (`index.html` at `/`): the same line on each photo tile.
+- **Dashboard** (`dashboard.html` at `/dashboard`): a "Hot Photos" grid under the albums, showing the 12 most
+  viewed photos of all time with the date taken and views/downloads. Photos with zero views are left out.
+  **Ties go to the oldest photo** (earliest `taken_at`).
 
 A photo's counts belong to the **photo**, not to the photo in a given album. If one photo is in two
 albums, views from both albums' share links add to the same numbers. So "Reset counts" on one album also
@@ -171,6 +178,11 @@ zeroes those photos' counts as seen from any other album.
 `increment_photo_download_count`). `reset_photo_counts` `SET`s both back to 0. It's called once per member
 photo by the album reset endpoint (`POST /api/albums/{album_id}/reset-counts`), one `UpdateItem` per
 photo.
+
+The **`ByViewCount` GSI** on the photos table (partition `entity_type = "PHOTO"`, sort `view_count`) serves
+Hot Photos (`GET /api/dashboard/top-photos` → `photos.list_most_viewed_photos`). It shares its query with the
+albums list (`database/most_viewed.py`), including the tie handling and the 1,000-item cap. The index carries
+only `taken_at` and `download_count` besides its keys, and every photo view or download also writes to it.
 
 There is **no photo-level event log**: nothing like `AlbumStatsTableV2` exists for photos, so there's no
 way to ask "when" a photo was viewed, only "how many times since the last reset." The structured CloudWatch

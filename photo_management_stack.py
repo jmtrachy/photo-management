@@ -71,6 +71,20 @@ class PhotoManagementStack(Stack):
             ),
         )
 
+        # Dashboard "Hot Photos" list. Every public photo view or download also
+        # writes this index, so it carries only what the cards show (no exif).
+        photos_table.add_global_secondary_index(
+            index_name="ByViewCount",
+            partition_key=dynamodb.Attribute(
+                name="entity_type", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="view_count", type=dynamodb.AttributeType.NUMBER
+            ),
+            projection_type=dynamodb.ProjectionType.INCLUDE,
+            non_key_attributes=["taken_at", "download_count"],
+        )
+
         albums_table = dynamodb.Table(
             self,
             "AlbumsTable",

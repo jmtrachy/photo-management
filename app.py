@@ -27,6 +27,7 @@ from database import albums as albums_db
 from database import collection_albums as collection_albums_db
 from database import collections as collections_db
 from database import memberships as memberships_db
+from database import most_viewed as most_viewed_db
 from database import photos as photos_db
 from database import shares
 from database import tokens
@@ -354,6 +355,7 @@ async def list_albums(_email: str = Depends(require_admin)):
 
 
 DASHBOARD_TOP_ALBUMS_LIMIT = 12
+DASHBOARD_TOP_PHOTOS_LIMIT = 12
 _WEEK_SECONDS = 7 * 86400
 
 
@@ -361,10 +363,9 @@ async def _top_albums_all_time() -> list[dict]:
     """The most viewed albums ever, carrying their running totals."""
     try:
         return await albums_db.list_most_viewed_albums(DASHBOARD_TOP_ALBUMS_LIMIT)
-    except albums_db.IndexNotReady:
+    except most_viewed_db.IndexNotReady:
         # Right after the ByViewCount GSI is added, DynamoDB rejects queries
         # until its backfill finishes. Tell the page to say so, not 500.
-        logger.info(json.dumps({"event": "dashboard_top_albums_index_backfilling"}))
         raise HTTPException(
             status_code=503,
             detail="Top albums are still being indexed. Try again in a few minutes.",
@@ -431,6 +432,33 @@ async def dashboard_top_albums(
         )
     )
     return {"window": window, "albums": albums}
+
+
+@app.get("/api/dashboard/top-photos")
+async def dashboard_top_photos(_email: str = Depends(require_admin)):
+    """
+    The most viewed photos of all time, most viewed first. Ties go to the photo
+    taken earliest. Never-viewed photos are left out.
+    """
+    try:
+        items = await photos_db.list_most_viewed_photos(DASHBOARD_TOP_PHOTOS_LIMIT)
+    except most_viewed_db.IndexNotReady:
+        raise HTTPException(
+            status_code=503,
+            detail="Hot photos are still being indexed. Try again in a few minutes.",
+        )
+    photos = [
+        {
+            "photo_id": item["photo_id"],
+            "thumb_url": _derivative_url(item["photo_id"], "thumb"),
+            "taken_at": int(item.get("taken_at", 0)),
+            "view_count": int(item.get("view_count", 0)),
+            "download_count": int(item.get("download_count", 0)),
+        }
+        for item in items
+    ]
+    logger.info(json.dumps({"event": "dashboard_top_photos", "count": len(photos)}))
+    return {"photos": photos}
 
 
 def _album_photos_reverse(album: dict) -> bool:
