@@ -353,7 +353,7 @@
     function buildPhotoCard(photo, rank) {
       const card = document.createElement("a");
       card.className = "album-card";
-      card.href = `/photo/${encodeURIComponent(photo.photo_id)}`;
+      card.href = `/photo/${encodeURIComponent(photo.photo_id)}?from=${encodeURIComponent("/dashboard")}`;
 
       const taken = photo.taken_at
         ? new Date(photo.taken_at * 1000).toLocaleDateString()

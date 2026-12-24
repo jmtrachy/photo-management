@@ -217,3 +217,37 @@ async def test_top_photos_requires_admin():
 async def test_dashboard_shows_hot_photos_below_albums():
     page = app._DASHBOARD_HTML
     assert page.index('id="top-albums-heading"') < page.index('id="hot-photos-heading"')
+
+
+async def test_hot_photo_cards_link_back_to_dashboard():
+    assert '?from=${encodeURIComponent("/dashboard")}' in app._DASHBOARD_HTML
+
+
+async def test_photo_page_fetches_photos_missing_from_its_list():
+    assert "fetchPhoto(initialPhotoId)" in app._PHOTO_HTML
+
+
+async def test_get_photo_returns_photo_by_id():
+    with patch.object(
+        app.photos_db, "get_photo_by_id", AsyncMock(return_value={"photo_id": "p1"})
+    ), patch.object(
+        app, "_derivative_url", side_effect=lambda pid, v: f"https://cdn/{pid}/{v}"
+    ):
+        result = await app.get_photo("p1", _email="admin")
+
+    assert result == {"photo_id": "p1", "medium_url": "https://cdn/p1/medium"}
+
+
+async def test_get_photo_missing_returns_404():
+    with patch.object(app.photos_db, "get_photo_by_id", AsyncMock(return_value=None)):
+        with pytest.raises(app.HTTPException) as exc_info:
+            await app.get_photo("gone", _email="admin")
+
+    assert exc_info.value.status_code == 404
+
+
+async def test_get_photo_requires_admin():
+    route = next(
+        r for r in app.app.routes if getattr(r, "path", "") == "/api/photos/{photo_id}"
+    )
+    assert app.require_admin in [d.call for d in route.dependant.dependencies]

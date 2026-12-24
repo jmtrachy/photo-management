@@ -2248,6 +2248,18 @@ async def photo_detail_page(photo_id: str, _email: str = Depends(require_admin))
     return _PHOTO_HTML
 
 
+@app.get("/api/photos/{photo_id}")
+async def get_photo(photo_id: str, _email: str = Depends(require_admin)):
+    """One photo for the detail page, however far back in the library it is."""
+    item = await photos_db.get_photo_by_id(photo_id=photo_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return {
+        "photo_id": item["photo_id"],
+        "medium_url": _derivative_url(item["photo_id"], "medium"),
+    }
+
+
 @app.get("/api/photos/{photo_id}/original")
 async def view_photo_original(photo_id: str, _email: str = Depends(require_admin)):
     item = await photos_db.get_photo_by_id(photo_id=photo_id)
