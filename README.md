@@ -8,7 +8,7 @@ product goals and `designs/PROJECT_RESPONSE.md` for the design discussion.
 Working features, mapped to user stories in `designs/PROJECT.md`:
 
 - **Story 1** — admin albums grid at `/albums` with cover thumbnails and per-album view counts
-- **Story 2** — recent-photos grid at `/` with date dividers and per-photo view/download counts
+- **Story 2** — recent-photos grid at `/all_photos` with date dividers and per-photo view/download counts
 - **Story 3** (partial) — photo detail at `/photo/{id}` with medium image, prev/next arrow navigation across all photos by taken-at, and view/download original links. EXIF panel, album-membership list, and delete cascade not yet built.
 - **Story 4** — drag-and-drop upload via presigned S3 PUT; the derivatives Lambda generates `thumb`/`medium` images, extracts EXIF (taken-at), and writes the Photo record. "Add to album" modal tags the batch into an existing album.
 - **Story 6** — `POST /api/albums/{id}/shares` issues an 8-char slug at `/a/<slug>` and synchronously builds the album zip at `s3://.../zips/{share_id}.zip` so the public download is a presign-only operation; per-album share list shown in the admin album view and copyable.
