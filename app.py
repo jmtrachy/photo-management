@@ -165,6 +165,7 @@ def send_magic_link(to_email: str, link: str) -> None:
 
 _HERE = Path(__file__).parent
 _INDEX_HTML = _HERE.joinpath("index.html").read_text()
+_ALL_PHOTOS_HTML = _HERE.joinpath("all_photos.html").read_text()
 _PHOTO_HTML = _HERE.joinpath("photo.html").read_text()
 _ALBUMS_HTML = _HERE.joinpath("albums.html").read_text()
 _DASHBOARD_HTML = _HERE.joinpath("dashboard.html").read_text()
@@ -257,8 +258,14 @@ async def auth_required_handler(request: Request, _exc: AuthRequired):
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index(_email: str = Depends(require_admin)):
+async def index():
+    """Public landing page, no sign-in required."""
     return _INDEX_HTML
+
+
+@app.get("/all_photos", response_class=HTMLResponse)
+async def all_photos_page(_email: str = Depends(require_admin)):
+    return _ALL_PHOTOS_HTML
 
 
 @app.get("/dashboard", response_class=HTMLResponse)

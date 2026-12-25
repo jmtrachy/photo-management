@@ -150,7 +150,7 @@ async def test_login_verify_lands_on_dashboard():
 
 @pytest.mark.parametrize(
     "page",
-    ["index.html", "albums.html", "album.html", "collections.html",
+    ["all_photos.html", "albums.html", "album.html", "collections.html",
      "collection.html", "photo.html"],
 )
 async def test_admin_pages_link_to_dashboard(page):

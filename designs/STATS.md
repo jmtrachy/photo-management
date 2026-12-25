@@ -34,7 +34,7 @@ Where the numbers show up:
   within those 7 days) and **All time** (running totals). Albums with zero views in the chosen period are
   left out. **Ties go to the oldest album** (earliest `created_at`), so a newer
   album has to overtake the leader, not just match it.
-- **All Photos** (`index.html` at `/`): album view counts in the "Add to album" picker.
+- **All Photos** (`all_photos.html` at `/all_photos`): album view counts in the "Add to album" picker.
 
 **Reset counts** (album detail) sets the album's view/download totals back to zero, along with the totals
 of every photo in the album, and deletes all of the album's events from the stats table, so the views
@@ -160,7 +160,7 @@ Where the numbers show up:
 
 - **Album detail** (`album.html`): `N views · N dl` on each photo tile, with sort-by-views and
   sort-by-downloads options.
-- **All Photos** (`index.html` at `/`): the same line on each photo tile.
+- **All Photos** (`all_photos.html` at `/all_photos`): the same line on each photo tile.
 - **Dashboard** (`dashboard.html` at `/dashboard`): a "Hot Photos" grid under the albums, showing the 12 most
   viewed photos of all time with the date taken and views/downloads. Photos with zero views are left out.
   **Ties go to the oldest photo** (earliest `taken_at`).
