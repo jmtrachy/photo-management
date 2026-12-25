@@ -112,13 +112,14 @@ parameter is unmanaged by CDK — delete with
 
 ## Access
 
-1. Open `https://photos.jamestrachy.com/` in a browser.
+1. Open `https://photos.jamestrachy.com/dashboard` in a browser. (The bare domain
+   is the public landing page.)
 2. You're redirected to `/login`. Enter `jmtrachy@gmail.com` (or
    `agentjimbo@gmail.com`) and submit.
 3. Check the inbox for the sign-in email and click the link. It's good for 15
    minutes and works exactly once.
-4. The "Your Photographs" page loads with an empty grid ("No photos yet."). The
-   session cookie persists for 30 days; sign out via the link in the header.
+4. The Dashboard loads. "All Photos" (`/all_photos`) shows an empty grid ("No
+   photos yet.") until you upload something. The session cookie persists for 30 days; sign out via the link in the header.
 
 To change the admin allowlist, edit `ADMIN_EMAILS` in `photo_management_stack.py`
 and redeploy.
@@ -126,7 +127,8 @@ and redeploy.
 ## Project layout
 
 - `app.py` — FastAPI app (Lambda handler via Mangum). Routes:
-  - `GET /`, `/albums`, `/album/{id}`, `/photo/{id}` — admin HTML pages (auth required)
+  - `GET /` — public landing page (no auth)
+  - `GET /all_photos`, `/albums`, `/album/{id}`, `/photo/{id}` — admin HTML pages (auth required)
   - `GET /api/photos`, `/api/photos/{id}` — photo list and detail
   - `POST /api/photos/exists` — derivatives-Lambda completion poll for batch upload
   - `GET /api/albums`, `/api/albums/{id}` — album list and detail
@@ -142,7 +144,8 @@ and redeploy.
   - `GET /api/public/shares/{share_id}/photos/{photo_id}/download` — increments `Photo.download_count`, 302s to a presigned URL with `Content-Disposition: attachment`
   - `GET /login`, `POST /login`, `GET /login/verify?token=...`, `GET /logout` — auth
 - `derivatives.py` — separate Lambda triggered by S3 `ObjectCreated` on `originals/`. Generates `derivatives/{photo_id}/thumb.jpg` and `medium.jpg`, extracts EXIF, writes the Photo record to DynamoDB.
-- `index.html`, `albums.html`, `album.html`, `photo.html` — admin HTML pages (vanilla HTML/CSS/JS)
+- `index.html` — public landing page ("coming soon")
+- `all_photos.html`, `albums.html`, `album.html`, `photo.html` — admin HTML pages (vanilla HTML/CSS/JS)
 - `public_album.html`, `public_photo.html` — unauthenticated public viewers
 - `login.html`, `login_sent.html` — auth pages
 - `uploads.js` — shared upload helper (drag-drop + presign + post-upload polling) used by the admin pages
