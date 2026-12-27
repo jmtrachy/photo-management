@@ -83,6 +83,17 @@ async def test_slug_collision_publishes_once(dbs):
     dbs.albums.mark_published.assert_awaited_once_with("a1", 1000)
 
 
+async def test_zip_build_starts_even_if_publishing_fails(dbs):
+    dbs.albums.mark_published.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException"}}, "UpdateItem"
+    )
+
+    with pytest.raises(ClientError):
+        await app._mint_album_share("a1")
+
+    app._trigger_share_zip_build.assert_awaited_once()
+
+
 async def test_link_created_for_listed_collection_card_publishes(dbs):
     dbs.shares.scan_album_shares.return_value = []
 

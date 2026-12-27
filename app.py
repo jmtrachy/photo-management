@@ -1558,8 +1558,10 @@ async def _mint_album_share(album_id: str) -> str:
                     {"event": "share_created", "album_id": album_id, "share_id": share_id}
                 )
             )
-            await albums_db.mark_published(album_id, now)
+            # Zip build first: nothing retries it if mark_published fails, while
+            # backfill_album_status.py can repair a missing published_at.
             await _trigger_share_zip_build(share_id, album_id)
+            await albums_db.mark_published(album_id, now)
             return share_id
         except ClientError as e:
             if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
