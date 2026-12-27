@@ -339,6 +339,18 @@ class SetSortOrderRequest(BaseModel):
     sort_order: str
 
 
+def _album_status(album: dict) -> dict:
+    """
+    An album's status fields for admin responses. No ``published_at`` means the
+    album is a Draft; no ``is_public`` means it is Private.
+    """
+    published_at = album.get("published_at")
+    return {
+        "published_at": int(published_at) if published_at is not None else None,
+        "is_public": bool(album.get("is_public", False)),
+    }
+
+
 @app.get("/api/albums")
 async def list_albums(_email: str = Depends(require_admin)):
     items = await albums_db.list_recent_albums(ALBUM_PAGE_LIMIT)
@@ -356,6 +368,7 @@ async def list_albums(_email: str = Depends(require_admin)):
                 "event_date": item.get("event_date"),
                 "cover_photo_id": cover_photo_id,
                 "cover_thumb_url": cover_thumb_url,
+                **_album_status(item),
             }
         )
     return {"albums": albums, "cursor": None}
@@ -516,6 +529,7 @@ async def get_album(album_id: str, _email: str = Depends(require_admin)):
         "cover_thumb_url": cover_thumb_url,
         "subjects": list(item.get("subjects") or []),
         "sort_order": item.get("sort_order", "asc"),
+        **_album_status(item),
         "photos": photos,
     }
 
@@ -598,6 +612,7 @@ async def create_album(
         "created_at": now,
         "view_count": 0,
         "subjects": subjects,
+        "is_public": False,
     }
     if payload.event_date is not None:
         item["event_date"] = payload.event_date
@@ -618,6 +633,7 @@ async def create_album(
         "created_at": now,
         "event_date": item.get("event_date"),
         "subjects": subjects,
+        **_album_status(item),
     }
 
 
@@ -1399,6 +1415,11 @@ async def add_albums_to_collection(
             detail=f"Album(s) not found: {', '.join(missing)}",
         )
 
+    # Before the memberships, so a failure here can be retried from the UI.
+    if payload.visibility == "listed":
+        for aid in unique_ids:
+            await albums_db.set_public(aid, True)
+
     now = int(time.time())
     await collection_albums_db.add_memberships(
         collection_id, unique_ids, payload.visibility, now
@@ -1440,6 +1461,10 @@ async def set_album_visibility(
         raise HTTPException(status_code=404, detail="Album not in collection")
 
     if payload.visibility == "listed":
+        # Only a real unlisted -> listed switch makes the album Public. Sending
+        # "listed" again must not undo an admin's later choice of Private.
+        if membership.get("visibility", "listed") != "listed":
+            await albums_db.set_public(album_id, True)
         share_id = await _ensure_card_share_id(collection_id, membership)
         await collection_albums_db.set_visibility(
             collection_id, album_id, "listed", share_id
@@ -1533,6 +1558,7 @@ async def _mint_album_share(album_id: str) -> str:
                     {"event": "share_created", "album_id": album_id, "share_id": share_id}
                 )
             )
+            await albums_db.mark_published(album_id, now)
             await _trigger_share_zip_build(share_id, album_id)
             return share_id
         except ClientError as e:

@@ -406,3 +406,98 @@ async def test_top_albums_by_views_no_views_reads_nothing():
         assert await albums.top_albums_by_views({}, 12) == []
 
     mock_get.assert_not_called()
+
+
+def _condition_failed():
+    return ClientError(
+        {"Error": {"Code": "ConditionalCheckFailedException"}}, "UpdateItem"
+    )
+
+
+async def test_mark_published_keeps_existing_value(mock_dynamo_table):
+    assert await albums.mark_published("a1", 1000) is True
+
+    mock_dynamo_table.update_item.assert_called_once_with(
+        Key={"album_id": "a1"},
+        UpdateExpression="SET published_at = if_not_exists(published_at, :p)",
+        ConditionExpression="attribute_exists(album_id)",
+        ExpressionAttributeValues={":p": 1000},
+    )
+
+
+@pytest.mark.parametrize("value", [True, False])
+async def test_set_public(mock_dynamo_table, value):
+    assert await albums.set_public("a1", value) is True
+
+    mock_dynamo_table.update_item.assert_called_once_with(
+        Key={"album_id": "a1"},
+        UpdateExpression="SET is_public = :p",
+        ConditionExpression="attribute_exists(album_id)",
+        ExpressionAttributeValues={":p": value},
+    )
+
+
+async def test_backfill_published_at_overwrites(mock_dynamo_table):
+    assert await albums.backfill_published_at("a1", 1000) is True
+
+    mock_dynamo_table.update_item.assert_called_once_with(
+        Key={"album_id": "a1"},
+        UpdateExpression="SET published_at = :p",
+        ConditionExpression="attribute_exists(album_id)",
+        ExpressionAttributeValues={":p": 1000},
+    )
+
+
+async def test_backfill_is_public_only_when_missing(mock_dynamo_table):
+    assert await albums.backfill_is_public("a1", True) is True
+
+    mock_dynamo_table.update_item.assert_called_once_with(
+        Key={"album_id": "a1"},
+        UpdateExpression="SET is_public = :p",
+        ConditionExpression=(
+            "attribute_exists(album_id) AND attribute_not_exists(is_public)"
+        ),
+        ExpressionAttributeValues={":p": True},
+    )
+
+
+@pytest.mark.parametrize(
+    "func, value",
+    [
+        (albums.mark_published, 1),
+        (albums.set_public, True),
+        (albums.backfill_published_at, 1),
+        (albums.backfill_is_public, True),
+    ],
+)
+async def test_status_writes_return_false_when_condition_fails(
+    mock_dynamo_table, func, value
+):
+    mock_dynamo_table.update_item.side_effect = _condition_failed()
+
+    assert await func("gone", value) is False
+
+
+async def test_status_write_raises_other_errors(mock_dynamo_table):
+    mock_dynamo_table.update_item.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException"}}, "UpdateItem"
+    )
+
+    with pytest.raises(ClientError):
+        await albums.mark_published("a1", 1)
+
+
+async def test_scan_album_statuses_follows_pagination(mock_dynamo_table):
+    mock_dynamo_table.scan.side_effect = [
+        {"Items": [{"album_id": "a1"}], "LastEvaluatedKey": {"album_id": "a1"}},
+        {"Items": [{"album_id": "a2"}]},
+    ]
+
+    assert await albums.scan_album_statuses() == [
+        {"album_id": "a1"},
+        {"album_id": "a2"},
+    ]
+    assert mock_dynamo_table.scan.call_count == 2
+    assert mock_dynamo_table.scan.call_args.kwargs["ExclusiveStartKey"] == {
+        "album_id": "a1"
+    }

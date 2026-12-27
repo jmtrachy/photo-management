@@ -61,6 +61,23 @@ async def list_album_collections(album_id: str) -> list[dict]:
     return rows
 
 
+async def all_listed_album_ids() -> set[str]:
+    """
+    Return the id of every album listed in at least one collection. A full table
+    scan: for one-time scripts, not for serving requests.
+    """
+    album_ids: set[str] = set()
+    kw: dict = {"ProjectionExpression": "sk, visibility"}
+    while True:
+        resp = collection_albums_table.scan(**kw)
+        for row in resp.get("Items", []):
+            if row.get("visibility", "listed") == "listed":
+                album_ids.add(row["sk"].split("#", 1)[1])
+        if not resp.get("LastEvaluatedKey"):
+            return album_ids
+        kw["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+
+
 async def get_membership(collection_id: str, album_id: str) -> dict | None:
     """Return the row tying an album to a collection, or None if absent."""
     return collection_albums_table.get_item(
