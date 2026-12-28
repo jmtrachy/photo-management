@@ -3,6 +3,7 @@ import os
 from . import dynamodb
 from .most_viewed import MAX_SCAN, query_most_viewed
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE"])
 
@@ -185,6 +186,85 @@ async def set_sort_order(album_id: str, sort_order: str) -> None:
         UpdateExpression="SET sort_order = :s",
         ExpressionAttributeValues={":s": sort_order},
     )
+
+
+async def _update_if(condition: str, **update) -> bool:
+    """Run a conditional update_item. Returns False if the condition fails."""
+    try:
+        albums_table.update_item(ConditionExpression=condition, **update)
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return False
+    return True
+
+
+async def mark_published(album_id: str, published_at: int) -> bool:
+    """
+    Record when an album was first published (its first share link was created).
+    An existing ``published_at`` is kept. Returns False, writing nothing, if the
+    album does not exist.
+    """
+    return await _update_if(
+        "attribute_exists(album_id)",
+        Key={"album_id": album_id},
+        UpdateExpression="SET published_at = if_not_exists(published_at, :p)",
+        ExpressionAttributeValues={":p": published_at},
+    )
+
+
+async def set_public(album_id: str, is_public: bool) -> bool:
+    """
+    Set whether an album is Public or Private. Returns False, writing nothing,
+    if the album does not exist.
+    """
+    return await _update_if(
+        "attribute_exists(album_id)",
+        Key={"album_id": album_id},
+        UpdateExpression="SET is_public = :p",
+        ExpressionAttributeValues={":p": is_public},
+    )
+
+
+async def backfill_published_at(album_id: str, published_at: int) -> bool:
+    """
+    Overwrite an album's ``published_at``. For the one-time status backfill;
+    everything else uses mark_published. Returns False if the album is gone.
+    """
+    return await _update_if(
+        "attribute_exists(album_id)",
+        Key={"album_id": album_id},
+        UpdateExpression="SET published_at = :p",
+        ExpressionAttributeValues={":p": published_at},
+    )
+
+
+async def backfill_is_public(album_id: str, is_public: bool) -> bool:
+    """
+    Set ``is_public`` only if the album has no value yet. For the one-time status
+    backfill. Returns False if the album is gone or already has a value.
+    """
+    return await _update_if(
+        "attribute_exists(album_id) AND attribute_not_exists(is_public)",
+        Key={"album_id": album_id},
+        UpdateExpression="SET is_public = :p",
+        ExpressionAttributeValues={":p": is_public},
+    )
+
+
+async def scan_album_statuses() -> list[dict]:
+    """
+    Return every album's id, title, ``published_at`` and ``is_public``. A full
+    table scan: for one-time scripts, not for serving requests.
+    """
+    items: list[dict] = []
+    kw: dict = {"ProjectionExpression": "album_id, title, published_at, is_public"}
+    while True:
+        resp = albums_table.scan(**kw)
+        items.extend(resp.get("Items", []))
+        if not resp.get("LastEvaluatedKey"):
+            return items
+        kw["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
 
 
 async def reset_counts(album_id: str) -> None:

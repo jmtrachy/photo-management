@@ -47,6 +47,28 @@ async def scan_album_shares(album_id: str) -> list[dict]:
     return items
 
 
+async def oldest_album_share_times() -> dict[str, int]:
+    """
+    Return the creation time of each album's oldest share link, keyed by
+    album_id. Albums without a link are absent. A full table scan: for one-time
+    scripts, not for serving requests.
+    """
+    oldest: dict[str, int] = {}
+    kw: dict = {"ProjectionExpression": "album_id, entity_type, created_at"}
+    while True:
+        resp = shares_table.scan(**kw)
+        for s in resp.get("Items", []):
+            # Early album shares have no entity_type.
+            if s.get("entity_type", "album") != "album":
+                continue
+            created_at = int(s["created_at"])
+            album_id = s["album_id"]
+            oldest[album_id] = min(created_at, oldest.get(album_id, created_at))
+        if not resp.get("LastEvaluatedKey"):
+            return oldest
+        kw["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+
+
 async def create_album_share(share_id: str, album_id: str, created_at: int) -> None:
     """
     Create a new album share record, failing if the share_id already exists.

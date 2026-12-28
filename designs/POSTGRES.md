@@ -57,7 +57,8 @@ then, this stays a documented option, not a plan with a timeline.
 ## Schema, grounded in the current 7 tables
 
 - **`albums`** (`database/albums.py`) — `album_id` PK, `title`/`title_lower`, `subjects` (array/jsonb),
-  `event_date`, `sort_order`, `cover_photo_id` (FK → photos), `view_count`, `download_count`, `created_at`.
+  `event_date`, `sort_order`, `cover_photo_id` (FK → photos), `view_count`, `download_count`, `created_at`,
+  `published_at` (nullable), `is_public`.
 - **`collections`** (`database/collections.py`) — `collection_id` PK, `title`/`title_lower`,
   `cover_album_id` (FK → albums), `share_id`, `view_count`, `created_at`.
 - **`collection_albums`** (`database/collection_albums.py`) — today a hand-rolled join

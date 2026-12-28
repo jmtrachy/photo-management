@@ -134,3 +134,22 @@ async def test_remove_membership_deletes_encoded_key(mock_dynamo_table):
     mock_dynamo_table.delete_item.assert_called_once_with(
         Key={"pk": "COLLECTION#c1", "sk": "ALBUM#a1"}
     )
+
+
+async def test_all_listed_album_ids(mock_dynamo_table):
+    mock_dynamo_table.scan.side_effect = [
+        {
+            "Items": [
+                {"sk": "ALBUM#a1", "visibility": "unlisted"},
+                {"sk": "ALBUM#a2", "visibility": "unlisted"},
+            ],
+            "LastEvaluatedKey": {"pk": "x", "sk": "y"},
+        },
+        {"Items": [{"sk": "ALBUM#a1", "visibility": "listed"}, {"sk": "ALBUM#a3"}]},
+    ]
+
+    assert await collection_albums.all_listed_album_ids() == {"a1", "a3"}
+    assert mock_dynamo_table.scan.call_args.kwargs["ExclusiveStartKey"] == {
+        "pk": "x",
+        "sk": "y",
+    }

@@ -25,7 +25,9 @@ few tables keeps it readable:
   `uploaded_at`; kept top-level because it's a sort key), `exif` (map:
   `camera_type`, `iso`, `aperture`, `shutter_speed`), `view_count`, `download_count`
 - **Album** — `album_id`, `title`, `title_lower` (for substring search),
-  `description`, `cover_photo_id`, `created_at`, `view_count`
+  `description`, `cover_photo_id`, `created_at`, `view_count`,
+  `published_at` (when its first share link was created; missing = Draft),
+  `is_public` (missing = Private)
 - **Membership** — the photo↔album many-to-many. One item per (photo, album) pair:
   - PK: `ALBUM#<album_id>`, SK: `PHOTO#<photo_id>`, plus `taken_at` for ordering
   - GSI with PK: `PHOTO#<photo_id>`, SK: `ALBUM#<album_id>` for the inverse direction

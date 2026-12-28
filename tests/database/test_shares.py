@@ -153,3 +153,28 @@ async def test_mark_album_zips_stale_only_touches_ready_shares():
         UpdateExpression="SET zip_status = :s",
         ExpressionAttributeValues={":s": "stale"},
     )
+
+
+async def test_oldest_album_share_times():
+    with patch.object(shares, "shares_table") as mock_table:
+        mock_table.scan.side_effect = [
+            {
+                "Items": [
+                    {"album_id": "a1", "entity_type": "album", "created_at": 300},
+                    {"entity_type": "collection", "created_at": 5},
+                ],
+                "LastEvaluatedKey": {"share_id": "x"},
+            },
+            {
+                "Items": [
+                    {"album_id": "a1", "created_at": 100},  # no entity_type
+                    {"album_id": "a1", "entity_type": "album", "created_at": 200},
+                    {"album_id": "a2", "entity_type": "album", "created_at": 50},
+                ]
+            },
+        ]
+
+        result = await shares.oldest_album_share_times()
+
+    assert result == {"a1": 100, "a2": 50}
+    assert mock_table.scan.call_args.kwargs["ExclusiveStartKey"] == {"share_id": "x"}

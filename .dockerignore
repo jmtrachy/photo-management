@@ -31,6 +31,7 @@ photo_management_stack.py
 photo_backup_stack.py
 
 # Tests / dev-only tooling
+backfill_album_status.py
 tests/
 pytest.ini
 requirements-dev.txt
