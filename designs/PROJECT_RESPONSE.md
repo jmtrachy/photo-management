@@ -322,6 +322,11 @@ PROJECT.md asks for a "rough estimate based on us-west-2 pricing." Thoughts:
   **Recommendation:** Versioning + lifecycle (expire non-current after 30d) is the
   no-brainer baseline. Add CRR to Glacier Deep Archive if you want regional redundancy
   cheaply. Standard CRR is hard to justify at this scale.
+  **Decision (#82):** Versioning plus CRR of `originals/` to Glacier Deep Archive in
+  us-east-2, production only. Deleted originals are kept 90 days in the main bucket
+  (matching the DynamoDB backups) and 180 days in the backup bucket. Derivatives and
+  zips aren't replicated because they can be rebuilt. Both copies are in the same AWS
+  account, so this doesn't protect against losing the account. See the README.
 
 ## 11. Suggested first milestone
 

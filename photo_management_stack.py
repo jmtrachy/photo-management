@@ -41,6 +41,7 @@ class PhotoManagementStack(Stack):
         subdomain: str = "photos",
         create_email_identity: bool = True,
         enable_backups: bool = True,
+        originals_backup_bucket_name: str | None = None,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -274,6 +275,23 @@ class PhotoManagementStack(Stack):
             )
             CfnOutput(self, "BackupVaultName", value=backup_vault.backup_vault_name)
 
+        # Second copy of the originals, in another region (photo_backup_stack.py).
+        # Derivatives and zips are left out because they can be rebuilt.
+        replication_rules = None
+        if originals_backup_bucket_name:
+            replication_rules = [
+                s3.ReplicationRule(
+                    id="originals-to-deep-archive",
+                    destination=s3.Bucket.from_bucket_name(
+                        self, "OriginalsBackupBucket", originals_backup_bucket_name
+                    ),
+                    filter=s3.Filter(prefix="originals/"),
+                    storage_class=s3.StorageClass.DEEP_ARCHIVE,
+                    delete_marker_replication=True,
+                    priority=1,
+                )
+            ]
+
         photos_bucket = s3.Bucket(
             self,
             "PhotosBucket",
@@ -294,16 +312,52 @@ class PhotoManagementStack(Stack):
                 ),
             ],
             lifecycle_rules=[
+                # Deleted originals stay recoverable as long as the database
+                # backups do. One rule per prefix, because where rules overlap
+                # S3 applies the shorter expiration. Never set `expiration` on
+                # originals/: that would delete current photos.
                 s3.LifecycleRule(
+                    prefix="originals/",
+                    noncurrent_version_expiration=Duration.days(90),
+                ),
+                s3.LifecycleRule(
+                    prefix="derivatives/",
                     noncurrent_version_expiration=Duration.days(30),
                 ),
                 s3.LifecycleRule(
                     prefix="zips/",
                     expiration=Duration.days(180),
+                    noncurrent_version_expiration=Duration.days(30),
                 ),
             ],
+            replication_rules=replication_rules,
             removal_policy=RemovalPolicy.RETAIN,
         )
+
+        if originals_backup_bucket_name:
+            # Replication only covers new uploads. This role is for the one-time
+            # S3 Batch Replication job that copies existing originals (README).
+            batch_role = iam.Role(
+                self,
+                "BatchReplicationRole",
+                assumed_by=iam.ServicePrincipal("batchoperations.s3.amazonaws.com"),
+            )
+            batch_role.add_to_policy(
+                iam.PolicyStatement(
+                    actions=["s3:InitiateReplication"],
+                    resources=[photos_bucket.arn_for_objects("originals/*")],
+                )
+            )
+            batch_role.add_to_policy(
+                iam.PolicyStatement(
+                    actions=[
+                        "s3:GetReplicationConfiguration",
+                        "s3:PutInventoryConfiguration",
+                    ],
+                    resources=[photos_bucket.bucket_arn],
+                )
+            )
+            CfnOutput(self, "BatchReplicationRoleArn", value=batch_role.role_arn)
 
         zone_id = ssm.StringParameter.value_for_string_parameter(
             self, "/platform/hosted-zone-id"
