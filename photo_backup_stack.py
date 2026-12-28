@@ -26,11 +26,13 @@ class PhotoBackupStack(Stack):
             encryption=s3.BucketEncryption.S3_MANAGED,
             versioned=True,
             # Only files already deleted from the main bucket ever expire. 180
-            # days is also Deep Archive's minimum billing period.
+            # days is also Deep Archive's minimum billing period. Leftover delete
+            # markers are kept on purpose: a batch copy can bring a deleted
+            # file's marker over before the file, and cleaning the marker up
+            # in between would leave the deleted file as a current one.
             lifecycle_rules=[
                 s3.LifecycleRule(
                     noncurrent_version_expiration=Duration.days(180),
-                    expired_object_delete_marker=True,
                 ),
             ],
             removal_policy=RemovalPolicy.RETAIN,

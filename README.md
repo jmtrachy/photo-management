@@ -110,7 +110,9 @@ rebuilt. Deleted originals stay recoverable for 90 days in the main bucket and
 
 ### Copy existing originals (once, after the first deploy)
 
-Replication only covers new uploads, so existing files need a batch job:
+Replication only covers new uploads, so existing files need a batch job. Wait
+about 10 minutes after the deploy first, so the new replication rule is active
+everywhere:
 
 ```bash
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)

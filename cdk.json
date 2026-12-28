@@ -1,3 +1,6 @@
 {
-  "app": "python3 cdk_app.py"
+  "app": "python3 cdk_app.py",
+  "context": {
+    "@aws-cdk/aws-s3:setUniqueReplicationRoleName": true
+  }
 }

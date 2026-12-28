@@ -1,3 +1,9 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import aws_cdk as cdk
 import pytest
 from aws_cdk.assertions import Template
@@ -5,6 +11,7 @@ from aws_cdk.assertions import Template
 from photo_backup_stack import PhotoBackupStack, originals_backup_bucket_name
 from photo_management_stack import PhotoManagementStack
 
+REPO = Path(__file__).parent.parent
 ACCOUNT = "111122223333"
 BACKUP_BUCKET = originals_backup_bucket_name(ACCOUNT)
 
@@ -102,6 +109,7 @@ def test_backup_bucket_is_private_versioned_and_retained(backup_template):
 def test_backup_bucket_keeps_deleted_files_180_days(backup_template):
     (rule,) = _lifecycle_rules(backup_template)
     assert rule["NoncurrentVersionExpiration"] == {"NoncurrentDays": 180}
+    assert "ExpiredObjectDeleteMarker" not in rule
 
 
 def test_replication_is_off_without_a_backup_bucket(staging_template):
@@ -109,3 +117,55 @@ def test_replication_is_off_without_a_backup_bucket(staging_template):
     assert "BatchReplicationRole" not in str(
         staging_template.find_resources("AWS::IAM::Role").keys()
     )
+
+
+def test_batch_role_can_only_start_replication_of_originals(main_template):
+    roles = main_template.find_resources("AWS::IAM::Role")
+    (role,) = [v for k, v in roles.items() if k.startswith("BatchReplicationRole")]
+    (trust,) = role["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+    assert trust["Principal"] == {"Service": "batchoperations.s3.amazonaws.com"}
+
+    policies = main_template.find_resources("AWS::IAM::Policy")
+    (policy,) = [v for k, v in policies.items() if k.startswith("BatchReplicationRole")]
+    statements = policy["Properties"]["PolicyDocument"]["Statement"]
+    objects, bucket = statements
+    assert objects["Action"] == "s3:InitiateReplication"
+    assert "/originals/*" in str(objects["Resource"])
+    assert bucket["Action"] == [
+        "s3:GetReplicationConfiguration",
+        "s3:PutInventoryConfiguration",
+    ]
+
+
+def test_app_replicates_production_only(tmp_path):
+    """Run the real cdk_app.py, with the feature flags from cdk.json."""
+    context = json.loads((REPO / "cdk.json").read_text())["context"]
+    subprocess.run(
+        [sys.executable, "cdk_app.py"],
+        cwd=REPO,
+        check=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "CDK_DEFAULT_ACCOUNT": ACCOUNT,
+            "CDK_DEFAULT_REGION": "us-west-2",
+            "CDK_OUTDIR": str(tmp_path),
+            "CDK_CONTEXT_JSON": json.dumps(context),
+        },
+    )
+
+    def template(name):
+        return json.loads((tmp_path / f"{name}.template.json").read_text())
+
+    def buckets(name):
+        resources = template(name)["Resources"].values()
+        return [r["Properties"] for r in resources if r["Type"] == "AWS::S3::Bucket"]
+
+    (backup,) = buckets("PhotoManagementBackupStack")
+    (production,) = buckets("PhotoManagementStack")
+    (staging,) = buckets("PhotoManagementStagingStack")
+    destination = production["ReplicationConfiguration"]["Rules"][0]["Destination"]
+    assert backup["BucketName"] in str(destination["Bucket"])
+    assert "ReplicationConfiguration" not in staging
+    # CDK's default is one fixed name per account, which can clash.
+    assert "CDKReplicationRole" not in str(template("PhotoManagementStack"))
