@@ -95,7 +95,56 @@ https://console.aws.amazon.com/ses/home#/account to skip recipient verification.
 npx aws-cdk deploy PhotoManagementStack
 ```
 
+This also deploys `PhotoManagementBackupStack` (us-east-2) first, which holds the
+second copy of the originals. That region needs a one-time
+`npx aws-cdk bootstrap aws://<account-id>/us-east-2` beforehand.
+
 Outputs include `CustomUrl`, the bucket name, and the table names.
+
+## Photo backups
+
+S3 copies every new file under `originals/` to a bucket in us-east-2, stored in
+Glacier Deep Archive. Thumbnails and zips aren't copied because they can be
+rebuilt. Deleted originals stay recoverable for 90 days in the main bucket and
+180 days in the backup bucket. Staging has no second copy.
+
+### Copy existing originals (once, after the first deploy)
+
+Replication only covers new uploads, so existing files need a batch job. Wait
+about 10 minutes after the deploy first, so the new replication rule is active
+everywhere:
+
+```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+output() { aws cloudformation describe-stacks --stack-name PhotoManagementStack \
+  --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+BUCKET=$(output PhotosBucketName)
+ROLE=$(output BatchReplicationRoleArn)
+
+JOB=$(aws s3control create-job --account-id "$ACCOUNT" --region us-west-2 \
+  --operation '{"S3ReplicateObject":{}}' \
+  --report '{"Enabled":false}' \
+  --manifest-generator '{"S3JobManifestGenerator":{"ExpectedBucketOwner":"'"$ACCOUNT"'","SourceBucket":"arn:aws:s3:::'"$BUCKET"'","EnableManifestOutput":false,"Filter":{"EligibleForReplication":true,"ObjectReplicationStatuses":["NONE","FAILED"]}}}' \
+  --priority 1 --role-arn "$ROLE" --no-confirmation-required \
+  --query JobId --output text)
+```
+
+Check progress until `Status` is `Complete` and `NumberOfTasksFailed` is 0:
+
+```bash
+aws s3control describe-job --account-id "$ACCOUNT" --region us-west-2 \
+  --job-id "$JOB" --query 'Job.[Status,ProgressSummary,FailureReasons]'
+```
+
+Then compare the two buckets. The object counts and total sizes should match:
+
+```bash
+aws s3 ls "s3://$BUCKET/originals/" --recursive --summarize | tail -2
+aws s3 ls "s3://photo-management-originals-backup-$ACCOUNT/originals/" \
+  --recursive --summarize --region us-east-2 | tail -2
+```
+
+If some tasks failed, running the same job again retries only what's missing.
 
 ## Tear down
 
@@ -110,7 +159,9 @@ DynamoDB tables (`Photos`, `Albums`, `Memberships`, `Shares`, `LoginTokens`) hav
 (daily backups of every table except `LoginTokens`, kept 90 days, production only)
 is also `RETAIN`, so existing backups survive a destroy. Its name is fixed, so
 redeploying after a destroy fails until the old vault is imported into the stack
-or emptied and deleted. The SSM cookie-secret
+or emptied and deleted. The same goes for the us-east-2 bucket in
+`PhotoManagementBackupStack`, which is a separate stack and isn't touched by the
+command above. The SSM cookie-secret
 parameter is unmanaged by CDK — delete with
 `aws ssm delete-parameter --name /photo-management/cookie-secret`.
 
@@ -154,5 +205,6 @@ and redeploy.
 - `login.html`, `login_sent.html` — auth pages
 - `uploads.js` — shared upload helper (drag-drop + presign + post-upload polling) used by the admin pages
 - `photo_management_stack.py` — CDK stack: two Lambdas (API + derivatives), API Gateway, CloudFront, Route53 alias, the five DynamoDB tables, S3 photos bucket, SES domain identity with DKIM
+- `photo_backup_stack.py` — CDK stack in us-east-2: the bucket holding the second copy of the originals
 - `cdk_app.py` — CDK app entry point
 - `Dockerfile`, `Dockerfile.derivatives` — Lambda container images (Python 3.13)

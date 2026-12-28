@@ -28,6 +28,7 @@ cdk.out/
 cdk.json
 cdk_app.py
 photo_management_stack.py
+photo_backup_stack.py
 
 # Tests / dev-only tooling
 tests/
