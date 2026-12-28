@@ -339,6 +339,10 @@ class SetSortOrderRequest(BaseModel):
     sort_order: str
 
 
+class SetPublicRequest(BaseModel):
+    is_public: bool
+
+
 def _album_status(album: dict) -> dict:
     """
     An album's status fields for admin responses. No ``published_at`` means the
@@ -1013,6 +1017,31 @@ async def set_album_sort_order(
 
     await albums_db.set_sort_order(album_id, payload.sort_order)
     return {"album_id": album_id, "sort_order": payload.sort_order}
+
+
+@app.put("/api/albums/{album_id}/public")
+async def set_album_public(
+    album_id: str,
+    payload: SetPublicRequest,
+    _email: str = Depends(require_admin),
+):
+    """
+    Mark an album Public or Private. This only records who the album is for: it
+    never changes Draft/Published, and share links to a Private album keep working.
+    """
+    if not await albums_db.set_public(album_id, payload.is_public):
+        raise HTTPException(status_code=404, detail="Album not found")
+
+    logger.info(
+        json.dumps(
+            {
+                "event": "album_public_set",
+                "album_id": album_id,
+                "is_public": payload.is_public,
+            }
+        )
+    )
+    return {"album_id": album_id, "is_public": payload.is_public}
 
 
 @app.post("/api/albums/{album_id}/reset-counts")

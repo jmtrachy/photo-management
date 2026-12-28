@@ -100,6 +100,22 @@
       text-underline-offset: 4px;
       text-decoration-color: var(--muted);
     }
+    .publish-status {
+      display: inline-block;
+      margin-top: 0.4rem;
+      padding: 0.1rem 0.55rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+    .publish-status[hidden] { display: none; }
+    .publish-status.published {
+      border-color: transparent;
+      background: rgba(34, 102, 221, 0.08);
+      color: var(--accent);
+    }
     .title-edit-input {
       font-size: 1.4rem;
       font-weight: 600;
@@ -530,6 +546,50 @@
     .share-btn:disabled {
       filter: grayscale(0.6);
       cursor: not-allowed;
+    }
+    .public-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 0.4rem;
+      padding: 0 0.1rem;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    .public-toggle input {
+      appearance: none;
+      position: relative;
+      flex: none;
+      width: 34px;
+      height: 20px;
+      margin: 0;
+      border-radius: 999px;
+      background: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .public-toggle input::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.15s;
+    }
+    .public-toggle input:checked { background: var(--accent); }
+    .public-toggle input:checked::after { transform: translateX(14px); }
+    .public-toggle input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .public-toggle input:disabled { opacity: 0.5; cursor: not-allowed; }
+    .public-note {
+      padding: 0 0.1rem;
+      font-size: 0.72rem;
+      color: var(--muted);
     }
     .status {
       color: var(--muted);
@@ -963,6 +1023,11 @@
         <button id="share-btn" class="share-btn" type="button" title="Create a shareable link">
           <span aria-hidden="true">🔗</span> Share
         </button>
+        <label class="public-toggle">
+          <span id="public-label">Private / Public</span>
+          <input id="public-toggle" type="checkbox" role="switch" aria-label="Public" aria-describedby="public-note" disabled>
+        </label>
+        <div id="public-note" class="public-note">Anyone with the link can still view a Private album.</div>
       </div>
       <div id="shares" class="sidebar-section" hidden>
         <div class="sidebar-label">Share links</div>
@@ -1006,6 +1071,7 @@
       <div class="album-title-bar">
         <h2 id="album-title">…</h2>
         <input id="album-title-input" class="title-edit-input" type="text" maxlength="200">
+        <span id="publish-status" class="publish-status" hidden></span>
       </div>
       <div id="loading" class="loading">Loading…</div>
       <div id="empty" class="empty" hidden>No photos in this album yet.</div>
@@ -1095,6 +1161,46 @@
       } catch (err) {
         statusEl.textContent = `Failed to save event date: ${err.message}`;
         setTimeout(() => { statusEl.textContent = ""; }, 4000);
+      }
+    });
+    const publishStatusEl = document.getElementById("publish-status");
+    let isPublished = false;
+    // Published never goes back to Draft, so a slow, older response can't undo it.
+    function renderPublished(published) {
+      isPublished = isPublished || published;
+      publishStatusEl.textContent = isPublished ? "Published" : "Draft";
+      publishStatusEl.classList.toggle("published", isPublished);
+      publishStatusEl.hidden = false;
+    }
+    const publicToggle = document.getElementById("public-toggle");
+    const publicLabel = document.getElementById("public-label");
+    // Goes up when a save starts and again when it ends (so it's odd while saving).
+    // load() uses it to ignore a response that may be older than the saved value.
+    let publicVersion = 0;
+    function renderPublic(isPublic) {
+      publicToggle.checked = isPublic;
+      publicLabel.textContent = isPublic ? "Public" : "Private";
+      publicToggle.disabled = false;
+    }
+    publicToggle.addEventListener("change", async () => {
+      const value = publicToggle.checked;
+      publicVersion++;
+      publicToggle.disabled = true;
+      let saved = !value;
+      try {
+        const resp = await fetch(`/api/albums/${encodeURIComponent(albumId)}/public`, {
+          method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({is_public: value}),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        saved = (await resp.json()).is_public;
+      } catch (err) {
+        statusEl.textContent = `Failed to save Public/Private: ${err.message}`;
+        setTimeout(() => { statusEl.textContent = ""; }, 4000);
+      } finally {
+        publicVersion++;
+        renderPublic(saved);
       }
     });
     const sortOrderSelect = document.getElementById("sort-order-select");
@@ -1848,6 +1954,7 @@
     }
 
     async function load() {
+      const publicVersionAtStart = publicVersion;
       try {
         const resp = await fetch(`/api/albums/${encodeURIComponent(albumId)}`);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1865,6 +1972,10 @@
           eventDateInput.value = "";
         }
         sortOrderSelect.value = data.sort_order || "asc";
+        renderPublished(data.published_at != null);
+        if (publicVersion === publicVersionAtStart && publicVersion % 2 === 0) {
+          renderPublic(data.is_public);
+        }
         renderMeta(data);
 
         loading.hidden = true;
@@ -2137,6 +2248,7 @@
         });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
+        renderPublished(true);
         await copyToClipboard(data.public_url);
         setStatus(`Created ${data.share_id} — link copied`);
         setTimeout(() => setStatus(""), 4000);

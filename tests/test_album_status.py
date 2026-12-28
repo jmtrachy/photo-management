@@ -2,6 +2,7 @@
 
 The endpoint functions are called directly with the database layer mocked.
 """
+import json
 import os
 
 import pytest
@@ -195,3 +196,82 @@ async def test_admin_album_responses_include_status(dbs, stored, expected):
 
     for response in (detail, listing):
         assert {k: response[k] for k in expected} == expected
+
+
+@pytest.mark.parametrize("is_public", [True, False])
+async def test_toggle_saves_only_is_public(dbs, is_public):
+    dbs.albums.set_public.return_value = True
+
+    result = await app.set_album_public(
+        "a1", app.SetPublicRequest(is_public=is_public), _email=ADMIN
+    )
+
+    assert result == {"album_id": "a1", "is_public": is_public}
+    # The only write: Draft/Published, share links and collection listings are
+    # left alone, whatever state the album is in.
+    assert [c[0] for c in dbs.albums.mock_calls] == ["set_public"]
+    dbs.albums.set_public.assert_awaited_once_with("a1", is_public)
+    assert dbs.shares.mock_calls == []
+    assert dbs.collection_albums.mock_calls == []
+
+
+async def test_toggle_missing_album_is_404(dbs):
+    dbs.albums.set_public.return_value = False
+
+    with pytest.raises(app.HTTPException) as exc:
+        await app.set_album_public(
+            "nope", app.SetPublicRequest(is_public=True), _email=ADMIN
+        )
+
+    assert exc.value.status_code == 404
+
+
+async def _put_public(body: dict) -> int:
+    """Send the toggle request through the whole app and return the status code."""
+    path = "/api/albums/a1/public"
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "PUT",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "server": ("photos.example.com", 443),
+        "client": ("127.0.0.1", 1234),
+    }
+    sent = []
+
+    async def receive():
+        return {
+            "type": "http.request",
+            "body": json.dumps(body).encode(),
+            "more_body": False,
+        }
+
+    async def send(message):
+        sent.append(message)
+
+    await app.app(scope, receive, send)
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+@pytest.mark.parametrize(
+    "email, body, status, saves",
+    [
+        (ADMIN, {"is_public": True}, 200, True),
+        (ADMIN, {}, 422, False),
+        (ADMIN, {"is_public": None}, 422, False),
+        (None, {"is_public": True}, 401, False),
+    ],
+)
+async def test_toggle_request(dbs, email, body, status, saves):
+    dbs.albums.set_public.return_value = True
+
+    with patch.object(app, "get_current_email", return_value=email):
+        assert await _put_public(body) == status
+
+    assert dbs.albums.set_public.await_count == (1 if saves else 0)
