@@ -20,6 +20,7 @@ PhotoManagementStack(
     "PhotoManagementStagingStack",
     subdomain="staging-photos",
     create_email_identity=False,
+    enable_backups=False,
     env=env,
 )
 app.synth()

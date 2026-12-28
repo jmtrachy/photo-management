@@ -8,11 +8,13 @@ from aws_cdk import (
     Size,
     Stack,
     aws_apigateway as apigw,
+    aws_backup as backup,
     aws_certificatemanager as acm,
     aws_cloudfront as cloudfront,
     aws_cloudfront_origins as origins,
     aws_dynamodb as dynamodb,
     aws_ecr_assets as ecr_assets,
+    aws_events as events,
     aws_iam as iam,
     aws_lambda as _lambda,
     aws_route53 as route53,
@@ -38,6 +40,7 @@ class PhotoManagementStack(Stack):
         *,
         subdomain: str = "photos",
         create_email_identity: bool = True,
+        enable_backups: bool = True,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -234,6 +237,42 @@ class PhotoManagementStack(Stack):
                 name="ts", type=dynamodb.AttributeType.NUMBER
             ),
         )
+
+        # Login tokens are left out because they're short-lived. Any new table
+        # holding data worth keeping has to be added to this list.
+        if enable_backups:
+            backup_vault = backup.BackupVault(
+                self,
+                "BackupVault",
+                # Outlives the stack, so a destroy can't take the backups too.
+                removal_policy=RemovalPolicy.RETAIN,
+            )
+            backup_plan = backup.BackupPlan(
+                self, "BackupPlan", backup_vault=backup_vault
+            )
+            backup_plan.add_rule(
+                backup.BackupPlanRule(
+                    rule_name="Daily",
+                    schedule_expression=events.Schedule.cron(hour="9", minute="0"),
+                    delete_after=Duration.days(90),
+                )
+            )
+            backup_plan.add_selection(
+                "Tables",
+                resources=[
+                    backup.BackupResource.from_dynamo_db_table(table)
+                    for table in (
+                        photos_table,
+                        albums_table,
+                        memberships_table,
+                        collections_table,
+                        collection_albums_table,
+                        shares_table,
+                        album_stats_table,
+                    )
+                ],
+            )
+            CfnOutput(self, "BackupVaultName", value=backup_vault.backup_vault_name)
 
         photos_bucket = s3.Bucket(
             self,

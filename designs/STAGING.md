@@ -42,7 +42,8 @@ already covered by the existing `*.jamestrachy.com` wildcard cert — no jt-com-
 Staging and prod share nothing except the wildcard cert, the Route53 hosted zone, and the cookie-secret
 SSM parameter (safe to share — cookies are host-only scoped, so a session on one subdomain is never sent
 to the other). The SES `EmailIdentity` is created by prod only; staging's Lambda just gets the same
-`ses:SendEmail`/`ses:SendRawEmail` IAM grant against the already-verified domain. Deployed via
+`ses:SendEmail`/`ses:SendRawEmail` IAM grant against the already-verified domain. Daily DynamoDB backups
+(`enable_backups`) are also prod only, since staging data is disposable. Deployed via
 `npx aws-cdk deploy PhotoManagementStagingStack`, independent of `npx aws-cdk deploy PhotoManagementStack`.
 Starts out empty — no copy-down; data gets built up directly through the staging admin UI, including
 uploads and Fully Delete, which both work identically to prod since staging's data is completely isolated.

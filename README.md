@@ -106,7 +106,11 @@ npx aws-cdk destroy PhotoManagementStack
 The S3 bucket has `RemovalPolicy.RETAIN` to protect uploaded originals — destroy
 will leave it behind. Empty and delete it manually if you really want it gone.
 DynamoDB tables (`Photos`, `Albums`, `Memberships`, `Shares`, `LoginTokens`) have
-`RemovalPolicy.DESTROY` and will be deleted with the stack. The SSM cookie-secret
+`RemovalPolicy.DESTROY` and will be deleted with the stack. The AWS Backup vault
+(daily backups of every table except `LoginTokens`, kept 90 days, production only)
+is also `RETAIN`, so existing backups survive a destroy. Its name is fixed, so
+redeploying after a destroy fails until the old vault is imported into the stack
+or emptied and deleted. The SSM cookie-secret
 parameter is unmanaged by CDK — delete with
 `aws ssm delete-parameter --name /photo-management/cookie-secret`.
 
