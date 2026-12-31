@@ -1,5 +1,4 @@
 """Tests for the one-time per-album photo count backfill, with AWS mocked."""
-import argparse
 import json
 
 import pytest
@@ -28,15 +27,22 @@ def test_tally_splits_counts_by_album():
         (3, _download("game", "p1")),
         (4, _view("athlete", "p1")),
     ]
-    assert backfill.tally(events, 100) == {
+    assert backfill.tally(events) == {
         ("game", "p1"): (2, 1),
         ("athlete", "p1"): (1, 0),
     }
 
 
-def test_tally_leaves_out_events_from_the_cutoff_onwards():
-    events = [(99, _view("a", "p")), (100, _view("a", "p")), (101, _view("a", "p"))]
-    assert backfill.tally(events, 100) == {("a", "p"): (1, 0)}
+def test_tally_leaves_out_events_the_app_already_counted():
+    # Old and new versions can overlap during a deploy, so order doesn't matter.
+    counted = {"album_counted": True}
+    events = [
+        (1, _view("a", "p") | counted),
+        (2, _view("a", "p")),
+        (3, _download("a", "p") | counted),
+        (4, _view("a", "new") | counted),
+    ]
+    assert backfill.tally(events) == {("a", "p"): (1, 0)}
 
 
 def test_tally_uses_only_events_after_the_albums_last_reset():
@@ -48,12 +54,12 @@ def test_tally_uses_only_events_after_the_albums_last_reset():
         (60, _view("a", "p")),
         (10, _view("b", "p")),
     ]
-    assert backfill.tally(events, 100) == {("a", "p"): (1, 0), ("b", "p"): (1, 0)}
+    assert backfill.tally(events) == {("a", "p"): (1, 0), ("b", "p"): (1, 0)}
 
 
-def test_tally_honours_a_reset_after_the_cutoff():
+def test_tally_drops_albums_with_nothing_since_their_reset():
     events = [(10, _view("a", "p")), (150, _event(backfill.RESET, "a"))]
-    assert backfill.tally(events, 100) == {}
+    assert backfill.tally(events) == {}
 
 
 def _read(messages):
@@ -63,7 +69,15 @@ def _read(messages):
             {"events": [{"timestamp": i, "message": m}]}
             for i, m in enumerate(messages)
         ]
-        return list(backfill.read_log_events("group"))
+        entries = list(backfill.read_log_events("group"))
+    client.return_value.get_paginator.assert_called_once_with("filter_log_events")
+    paginate.assert_called_once_with(
+        logGroupName="group",
+        filterPattern=(
+            '?"public_photo_viewed" ?"public_photo_downloaded" ?"album_counts_reset"'
+        ),
+    )
+    return entries
 
 
 def test_read_log_events_parses_lambda_lines_across_pages():
@@ -83,20 +97,6 @@ def test_read_log_events_rejects_unreadable_entries(message):
         _read([message])
 
 
-def test_parse_cutoff():
-    assert backfill.parse_cutoff("1970-01-01T01:00:01+01:00") == 1000
-    # The format of a Lambda function's LastModified time.
-    assert backfill.parse_cutoff("1970-01-01T00:00:01.500+0000") == 1500
-
-
-@pytest.mark.parametrize(
-    "value", ["yesterday", "2026-12-01T00:00:00", "9999-01-01T00:00:00+00:00"]
-)
-def test_parse_cutoff_rejects(value):
-    with pytest.raises(argparse.ArgumentTypeError):
-        backfill.parse_cutoff(value)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("apply", [False, True])
 async def test_run_only_saves_with_apply(apply, capsys):
@@ -111,7 +111,7 @@ async def test_run_only_saves_with_apply(apply, capsys):
     ), patch.object(
         backfill.memberships, "backfill_counts", AsyncMock(return_value=True)
     ) as save:
-        await backfill.run("group", 100, apply)
+        await backfill.run("group", apply)
 
     out = capsys.readouterr().out
     assert "a  new: +1 views, +0 downloads" in out

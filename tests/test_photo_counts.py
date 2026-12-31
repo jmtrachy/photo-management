@@ -2,6 +2,7 @@
 
 The endpoint functions are called directly with the database layer mocked.
 """
+import json
 import os
 
 import pytest
@@ -18,6 +19,11 @@ os.environ.setdefault("ADMIN_EMAILS", "admin@example.com")
 import app  # noqa: E402
 
 pytestmark = pytest.mark.asyncio
+
+
+def _logged(logger):
+    """The single JSON log line written by the endpoint."""
+    return json.loads(logger.info.call_args.args[0])
 
 
 @pytest.fixture
@@ -38,7 +44,16 @@ def memberships(photos):
 
 
 async def test_view_counts_for_the_photo_and_the_album(photos, memberships):
-    assert await app.increment_public_photo_view("s1", "p1") == {"ok": True}
+    with patch.object(app, "logger") as logger:
+        assert await app.increment_public_photo_view("s1", "p1") == {"ok": True}
+
+    assert _logged(logger) == {
+        "event": "public_photo_viewed",
+        "share_id": "s1",
+        "album_id": "a1",
+        "photo_id": "p1",
+        "album_counted": True,
+    }
 
     photos.increment_photo_view_count.assert_awaited_once_with(photo_id="p1")
     memberships.increment_view_count.assert_awaited_once_with("a1", "p1")
@@ -49,7 +64,16 @@ async def test_download_counts_for_the_photo_and_the_album(photos, memberships):
     # The photo being removed mid-request must not break the download.
     memberships.increment_download_count.return_value = False
 
-    response = await app.download_public_photo("s1", "p1")
+    with patch.object(app, "logger") as logger:
+        response = await app.download_public_photo("s1", "p1")
+
+    assert _logged(logger) == {
+        "event": "public_photo_downloaded",
+        "share_id": "s1",
+        "album_id": "a1",
+        "photo_id": "p1",
+        "album_counted": True,
+    }
 
     assert response.status_code == 302
     photos.increment_photo_download_count.assert_awaited_once_with(photo_id="p1")

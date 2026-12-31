@@ -2048,6 +2048,8 @@ async def increment_public_photo_view(share_id: str, photo_id: str):
                 "share_id": share_id,
                 "album_id": share["album_id"],
                 "photo_id": photo_id,
+                # Tells the count backfill to skip this event (issue #85).
+                "album_counted": True,
             }
         )
     )
@@ -2093,6 +2095,8 @@ async def download_public_photo(share_id: str, photo_id: str):
                 "share_id": share_id,
                 "album_id": album_id,
                 "photo_id": photo_id,
+                # Tells the count backfill to skip this event (issue #85).
+                "album_counted": True,
             }
         )
     )

@@ -197,8 +197,9 @@ only happens if the row still exists, so a view can't bring back a photo that wa
 alone. Removing a photo from an album and adding it back starts its count for that album again from zero.
 
 `backfill_photo_album_counts.py` fills in the history from before these counts existed, using the CloudWatch
-log lines. It sets `counts_backfilled` on each row it writes, which makes it safe to run again. The app never
-reads that attribute.
+log lines. It skips lines with `album_counted: true`, which the app has already counted, and sets
+`counts_backfilled` on each row it writes, which makes it safe to run again. The app never reads that
+attribute. A photo removed and re-added before the backfill runs gets its earlier history back.
 
 There is **no photo-level event log**: nothing like `AlbumStatsTableV2` exists for photos, so there's no
 way to ask "when" a photo was viewed, only "how many times since the last reset." The structured CloudWatch
