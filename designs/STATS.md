@@ -169,6 +169,10 @@ A photo's counts belong to the **photo**, not to the photo in a given album. If 
 albums, views from both albums' share links add to the same numbers. So "Reset counts" on one album also
 zeroes those photos' counts as seen from any other album.
 
+Each album-photo pair also has its own counts, covering only the views and downloads made through that album.
+They aren't shown anywhere. They exist so photos can be ranked against the others in their album, and so
+views from Private albums can be left out (issue #71).
+
 ## Photos: how it works
 
 ### Running totals on the photo item
@@ -184,6 +188,19 @@ Hot Photos (`GET /api/dashboard/top-photos` → `photos.list_most_viewed_photos`
 albums list (`database/most_viewed.py`), including the tie handling and the 1,000-item cap. The index carries
 only `taken_at` and `download_count` besides its keys, and every photo view or download also writes to it.
 
+### Per-album counts on the membership row
+
+Optional `view_count` and `download_count` attributes on the album-photo row in the memberships table, where
+missing means zero (`database/memberships.py`: `increment_view_count`, `increment_download_count`). The write
+only happens if the row still exists, so a view can't bring back a photo that was just removed from the album.
+`reset_counts` zeroes the rows of one album that have counts, and leaves the same photos' rows in other albums
+alone. Removing a photo from an album and adding it back starts its count for that album again from zero.
+
+`backfill_photo_album_counts.py` fills in the history from before these counts existed, using the CloudWatch
+log lines. It skips lines with `album_counted: true`, which the app has already counted, and sets
+`counts_backfilled` on each row it writes, which makes it safe to run again. The app never reads that
+attribute. A photo removed and re-added before the backfill runs gets its earlier history back.
+
 There is **no photo-level event log**: nothing like `AlbumStatsTableV2` exists for photos, so there's no
 way to ask "when" a photo was viewed, only "how many times since the last reset." The structured CloudWatch
 log line (`public_photo_viewed`, with `share_id`, `album_id`, `photo_id`) is the only record with a
@@ -193,8 +210,8 @@ timestamp.
 
 | Trigger | Endpoint | Checks | Writes |
 |---|---|---|---|
-| Viewer shows a photo (`viewBeacon(pid)` in `public_photo.html`, called from `renderAt` on first load and every prev/next) | `POST /api/public/shares/{share_id}/photos/{photo_id}/view` | share exists; photo is a member of the share's album | `photos.increment_photo_view_count` |
-| Public per-photo download | `GET /api/public/shares/{share_id}/photos/{photo_id}/download` | share exists; membership; photo exists | `photos.increment_photo_download_count`, then presigned-URL redirect |
+| Viewer shows a photo (`viewBeacon(pid)` in `public_photo.html`, called from `renderAt` on first load and every prev/next) | `POST /api/public/shares/{share_id}/photos/{photo_id}/view` | share exists; photo is a member of the share's album | `photos.increment_photo_view_count` + `memberships.increment_view_count` |
+| Public per-photo download | `GET /api/public/shares/{share_id}/photos/{photo_id}/download` | share exists; membership; photo exists | `photos.increment_photo_download_count` + `memberships.increment_download_count`, then presigned-URL redirect |
 
 Photo events **don't** add to the album's counts: a photo view isn't an album view, and a single-photo
 download isn't an album download.
@@ -202,9 +219,10 @@ download isn't an album download.
 ### Known gaps and quirks
 
 - **No time dimension.** Photo stats can't be charted or windowed.
-- **Counts are global per photo.** They can't be split by album or by share.
+- **The counts shown are global per photo.** The per-album counts split them by album, but nothing splits them
+  by share. The two writes aren't transactional, so they can drift apart.
 - **Reset is O(photos in album)** as sequential `UpdateItem` calls, and it affects that photo everywhere
-  it appears.
+  it appears. The per-album counts are reset only for that album.
 - **No dedup.** Bouncing between two photos with prev/next counts a view each time.
 
 ---

@@ -1057,6 +1057,8 @@ async def reset_album_counts(album_id: str, _email: str = Depends(require_admin)
     for pid in photo_ids:
         await photos_db.reset_photo_counts(pid)
 
+    await memberships_db.reset_counts(album_id)
+
     events_deleted = await album_stats_db.delete_album_events(album_id)
 
     logger.info(
@@ -2038,6 +2040,7 @@ async def increment_public_photo_view(share_id: str, photo_id: str):
     if not membership:
         raise HTTPException(status_code=404, detail="Photo not in album")
     await photos_db.increment_photo_view_count(photo_id=photo_id)
+    await memberships_db.increment_view_count(share["album_id"], photo_id)
     logger.info(
         json.dumps(
             {
@@ -2045,6 +2048,8 @@ async def increment_public_photo_view(share_id: str, photo_id: str):
                 "share_id": share_id,
                 "album_id": share["album_id"],
                 "photo_id": photo_id,
+                # Tells the count backfill to skip this event (issue #85).
+                "album_counted": True,
             }
         )
     )
@@ -2071,6 +2076,7 @@ async def download_public_photo(share_id: str, photo_id: str):
 
     # Make sure we count the download toward the photos numbers!
     await photos_db.increment_photo_download_count(photo_id=photo_id)
+    await memberships_db.increment_download_count(album_id, photo_id)
 
     download_url = s3_client.generate_presigned_url(
         "get_object",
@@ -2089,6 +2095,8 @@ async def download_public_photo(share_id: str, photo_id: str):
                 "share_id": share_id,
                 "album_id": album_id,
                 "photo_id": photo_id,
+                # Tells the count backfill to skip this event (issue #85).
+                "album_counted": True,
             }
         )
     )

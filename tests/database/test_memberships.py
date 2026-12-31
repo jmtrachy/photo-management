@@ -1,7 +1,8 @@
 from unittest.mock import patch
 
 import pytest
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 
 from database import memberships
 
@@ -211,3 +212,85 @@ async def test_remove_memberships_deletes_encoded_keys():
     assert batch.delete_item.call_count == 2
     batch.delete_item.assert_any_call(Key={"pk": "ALBUM#trip", "sk": "PHOTO#a"})
     batch.delete_item.assert_any_call(Key={"pk": "ALBUM#trip", "sk": "PHOTO#b"})
+
+
+def _client_error(code):
+    return ClientError({"Error": {"Code": code}}, "UpdateItem")
+
+
+@pytest.mark.parametrize(
+    "increment, views, downloads",
+    [
+        (memberships.increment_view_count, 1, 0),
+        (memberships.increment_download_count, 0, 1),
+    ],
+)
+async def test_increment_counts_only_on_existing_rows(increment, views, downloads):
+    with patch.object(memberships, "memberships_table") as mock_table:
+        assert await increment("trip", "a") is True
+
+    mock_table.update_item.assert_called_once_with(
+        ConditionExpression="attribute_exists(pk)",
+        Key={"pk": "ALBUM#trip", "sk": "PHOTO#a"},
+        UpdateExpression="ADD view_count :v, download_count :d",
+        ExpressionAttributeValues={":v": views, ":d": downloads},
+    )
+
+
+async def test_increment_returns_false_when_photo_was_removed():
+    with patch.object(memberships, "memberships_table") as mock_table:
+        mock_table.update_item.side_effect = _client_error(
+            "ConditionalCheckFailedException"
+        )
+        assert await memberships.increment_view_count("trip", "a") is False
+
+
+async def test_increment_raises_other_errors():
+    with patch.object(memberships, "memberships_table") as mock_table:
+        mock_table.update_item.side_effect = _client_error("ThrottlingException")
+        with pytest.raises(ClientError):
+            await memberships.increment_view_count("trip", "a")
+
+
+async def test_reset_counts_clears_counted_rows_across_pages():
+    with patch.object(memberships, "memberships_table") as mock_table:
+        mock_table.query.side_effect = [
+            {
+                "Items": [{"pk": "ALBUM#trip", "sk": "PHOTO#a"}],
+                "LastEvaluatedKey": {"k": 1},
+            },
+            {"Items": [{"pk": "ALBUM#trip", "sk": "PHOTO#b"}]},
+        ]
+        await memberships.reset_counts("trip")
+
+    query = mock_table.query.call_args.kwargs
+    assert query["KeyConditionExpression"] == Key("pk").eq("ALBUM#trip")
+    assert query["FilterExpression"] == (
+        Attr("view_count").gt(0) | Attr("download_count").gt(0)
+    )
+    assert query["ExclusiveStartKey"] == {"k": 1}
+    assert [c.kwargs for c in mock_table.update_item.call_args_list] == [
+        {
+            "ConditionExpression": "attribute_exists(pk)",
+            "Key": {"pk": "ALBUM#trip", "sk": sk},
+            "UpdateExpression": "SET view_count = :zero, download_count = :zero",
+            "ExpressionAttributeValues": {":zero": 0},
+        }
+        for sk in ("PHOTO#a", "PHOTO#b")
+    ]
+
+
+async def test_backfill_counts_marks_the_row_in_the_same_write():
+    with patch.object(memberships, "memberships_table") as mock_table:
+        assert await memberships.backfill_counts("trip", "a", 5, 2) is True
+
+    mock_table.update_item.assert_called_once_with(
+        ConditionExpression=(
+            "attribute_exists(pk) AND attribute_not_exists(counts_backfilled)"
+        ),
+        Key={"pk": "ALBUM#trip", "sk": "PHOTO#a"},
+        UpdateExpression=(
+            "SET counts_backfilled = :true ADD view_count :v, download_count :d"
+        ),
+        ExpressionAttributeValues={":true": True, ":v": 5, ":d": 2},
+    )
